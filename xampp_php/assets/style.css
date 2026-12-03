@@ -1,0 +1,22 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; }
+.auth-body { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.auth-card { width: 100%; max-width: 420px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; }
+.subtitle { color: #64748b; font-size: 0.875rem; margin-top: 4px; }
+.stack { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+label { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; font-weight: 500; }
+input { padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.9375rem; }
+.btn-primary { background: #1d4ed8; color: #fff; border: none; border-radius: 8px; padding: 11px 16px; font-weight: 600; cursor: pointer; }
+.btn-outline { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; text-decoration: none; color: #0f172a; font-size: 0.875rem; }
+.alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 12px; border-radius: 8px; font-size: 0.875rem; margin-top: 12px; }
+.topbar { background: #fff; border-bottom: 1px solid #e2e8f0; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+.user-meta { display: flex; align-items: center; gap: 14px; font-size: 0.875rem; }
+.container { max-width: 1200px; margin: 28px auto; padding: 0 20px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-bottom: 24px; }
+.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 6px; }
+.card span { font-size: 0.8rem; color: #64748b; }
+.card strong { font-size: 1.25rem; }
+.panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th, td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; text-align: left; }
+th { color: #64748b; font-weight: 600; }

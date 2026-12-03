@@ -1,0 +1,6 @@
+{
+  "name": "HANNA SMS",
+  "description": "Hanna School Management System for Ugandan primary schools featuring student records, UGX fee tracking, expense management, UNEB PLE P7 grading, and role-based audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

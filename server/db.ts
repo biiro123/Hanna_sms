@@ -1,0 +1,414 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { calculatePleResults } from '../src/shared/grading.ts';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_PATH = path.join(DATA_DIR, 'hanna_sms.db');
+
+let dbInstance: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (dbInstance) {
+    return dbInstance;
+  }
+
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const db = new DatabaseSync(DB_PATH);
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA journal_mode = WAL;');
+
+  initSchema(db);
+  seedDatabaseIfEmpty(db);
+
+  dbInstance = db;
+  return db;
+}
+
+function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin', 'bursar', 'teacher')),
+      password_hash TEXT NOT NULL,
+      assigned_class TEXT,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS staff (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('Teacher', 'Bursar', 'Administrator', 'Support Staff')),
+      assigned_class_subjects TEXT NOT NULL,
+      phone_number TEXT NOT NULL,
+      email TEXT NOT NULL,
+      monthly_salary INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS classes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_name TEXT NOT NULL,
+      stream TEXT NOT NULL DEFAULT '',
+      class_teacher_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+      termly_tuition_fee INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(class_name, stream)
+    );
+
+    CREATE TABLE IF NOT EXISTS students (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admission_number TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      gender TEXT NOT NULL CHECK (gender IN ('Male', 'Female')),
+      date_of_birth TEXT NOT NULL,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE RESTRICT,
+      guardian_name TEXT NOT NULL,
+      guardian_phone TEXT NOT NULL,
+      admission_date TEXT NOT NULL,
+      fee_balance INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS finance_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      receipt_number TEXT NOT NULL UNIQUE,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      term_year TEXT NOT NULL,
+      amount_paid INTEGER NOT NULL CHECK (amount_paid > 0),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('Cash', 'Mobile Money', 'Bank Deposit')),
+      payment_date TEXT NOT NULL,
+      recorded_by TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      expense_code TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('Salaries', 'Utilities', 'Food & Kitchen', 'Stationery', 'Maintenance', 'Other')),
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      expense_date TEXT NOT NULL,
+      approved_by TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS academic_marks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      term_year TEXT NOT NULL,
+      exam_name TEXT NOT NULL,
+      english_score INTEGER NOT NULL CHECK (english_score BETWEEN 0 AND 100),
+      math_score INTEGER NOT NULL CHECK (math_score BETWEEN 0 AND 100),
+      science_score INTEGER NOT NULL CHECK (science_score BETWEEN 0 AND 100),
+      sst_score INTEGER NOT NULL CHECK (sst_score BETWEEN 0 AND 100),
+      english_grade TEXT NOT NULL,
+      math_grade TEXT NOT NULL,
+      science_grade TEXT NOT NULL,
+      sst_grade TEXT NOT NULL,
+      total_marks INTEGER NOT NULL,
+      aggregate_score INTEGER NOT NULL,
+      division TEXT NOT NULL,
+      recorded_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(student_id, term_year, exam_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      username TEXT NOT NULL,
+      user_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      module TEXT NOT NULL,
+      target_id TEXT,
+      details TEXT NOT NULL,
+      ip_address TEXT NOT NULL DEFAULT '127.0.0.1',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+}
+
+export function recalculateStudentBalance(db: DatabaseSync, studentId: number): number {
+  const row = db
+    .prepare(
+      `SELECT c.termly_tuition_fee AS fee,
+              COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS paid
+       FROM students s
+       JOIN classes c ON c.id = s.class_id
+       WHERE s.id = ?`
+    )
+    .get(studentId) as { fee: number; paid: number } | undefined;
+
+  if (!row) return 0;
+  const balance = Math.max(0, row.fee - row.paid);
+  db.prepare('UPDATE students SET fee_balance = ? WHERE id = ?').run(balance, studentId);
+  return balance;
+}
+
+export function recalculateClassBalances(db: DatabaseSync, classId: number): void {
+  const students = db.prepare('SELECT id FROM students WHERE class_id = ?').all(classId) as Array<{ id: number }>;
+  for (const s of students) {
+    recalculateStudentBalance(db, s.id);
+  }
+}
+
+export function recordActivityLog(
+  db: DatabaseSync,
+  entry: {
+    user_id: number | null;
+    username: string;
+    user_role: string;
+    action: string;
+    module: string;
+    target_id?: string | null;
+    details: string;
+    ip_address?: string;
+  }
+): void {
+  db.prepare(
+    `INSERT INTO activity_logs (user_id, username, user_role, action, module, target_id, details, ip_address)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    entry.user_id,
+    entry.username,
+    entry.user_role,
+    entry.action,
+    entry.module,
+    entry.target_id ?? null,
+    entry.details,
+    entry.ip_address ?? '127.0.0.1'
+  );
+}
+
+function seedDatabaseIfEmpty(db: DatabaseSync): void {
+  const countRow = db.prepare('SELECT COUNT(*) AS count FROM staff').get() as { count: number };
+  if (countRow.count > 0) {
+    return;
+  }
+
+  db.exec('BEGIN');
+  try {
+    // 1. Seed Staff (7 members)
+    const insertStaff = db.prepare(
+      `INSERT INTO staff (staff_id, full_name, role, assigned_class_subjects, phone_number, email, monthly_salary, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const staffSeeds = [
+      ['STF-001', 'Mr. Ssemakula David', 'Administrator', 'Headteacher · School Administration', '+256 772 410 890', 'headteacher@hannaprimary.ac.ug', 2400000, 'Active'],
+      ['STF-002', 'Ms. Namukasa Esther', 'Bursar', 'School Bursar · Tuition & Payroll', '+256 701 552 318', 'bursar@hannaprimary.ac.ug', 1550000, 'Active'],
+      ['STF-003', 'Mrs. Nakato Grace', 'Teacher', 'P7 Blue · Mathematics & Science', '+256 774 889 120', 'g.nakato@hannaprimary.ac.ug', 1200000, 'Active'],
+      ['STF-004', 'Mr. Okello Patrick', 'Teacher', 'P7 Red · English & SST', '+256 782 334 901', 'p.okello@hannaprimary.ac.ug', 1150000, 'Active'],
+      ['STF-005', 'Ms. Tumusiime Sarah', 'Teacher', 'P6 North · Science & SST', '+256 704 219 640', 's.tumusiime@hannaprimary.ac.ug', 1050000, 'Active'],
+      ['STF-006', 'Mr. Mugisha Brian', 'Teacher', 'P5 East · Mathematics & English', '+256 779 612 405', 'b.mugisha@hannaprimary.ac.ug', 980000, 'Active'],
+      ['STF-007', 'Mrs. Nantongo Prossy', 'Support Staff', 'School Matron & Kitchen Lead', '+256 752 198 330', 'p.nantongo@hannaprimary.ac.ug', 650000, 'Active'],
+    ];
+    for (const s of staffSeeds) {
+      insertStaff.run(...s);
+    }
+
+    const staffIdMap = new Map<string, number>();
+    const allStaff = db.prepare('SELECT id, staff_id FROM staff').all() as Array<{ id: number; staff_id: string }>;
+    for (const row of allStaff) {
+      staffIdMap.set(row.staff_id, row.id);
+    }
+
+    // 2. Seed Classes (Nursery/Baby/Middle/Top through P7 Blue & Red)
+    const insertClass = db.prepare(
+      `INSERT INTO classes (class_name, stream, class_teacher_id, termly_tuition_fee)
+       VALUES (?, ?, ?, ?)`
+    );
+    const classSeeds: Array<[string, string, number | null, number]> = [
+      ['Baby Class', 'Sunbeam', null, 320000],
+      ['Middle Class', 'Star', null, 340000],
+      ['Top Class', 'Crest', null, 360000],
+      ['P1', 'North', null, 380000],
+      ['P2', 'North', null, 380000],
+      ['P3', 'East', null, 400000],
+      ['P4', 'West', null, 420000],
+      ['P5', 'East', staffIdMap.get('STF-006') ?? null, 450000],
+      ['P6', 'North', staffIdMap.get('STF-005') ?? null, 480000],
+      ['P7', 'Blue', staffIdMap.get('STF-003') ?? null, 550000],
+      ['P7', 'Red', staffIdMap.get('STF-004') ?? null, 550000],
+    ];
+    for (const c of classSeeds) {
+      insertClass.run(...c);
+    }
+
+    const classMap = new Map<string, number>();
+    const allClasses = db.prepare('SELECT id, class_name, stream FROM classes').all() as Array<{
+      id: number;
+      class_name: string;
+      stream: string;
+    }>;
+    for (const c of allClasses) {
+      classMap.set(`${c.class_name} ${c.stream}`.trim(), c.id);
+    }
+
+    // 3. Seed 16 Sample Students across P5-P7
+    const insertStudent = db.prepare(
+      `INSERT INTO students (admission_number, full_name, gender, date_of_birth, class_id, guardian_name, guardian_phone, admission_date, fee_balance, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    );
+
+    const studentSeeds: Array<[string, string, 'Male' | 'Female', string, string, string, string, string, 'Active' | 'Inactive']> = [
+      ['HMS/2026/001', 'Kato Emmanuel', 'Male', '2013-04-12', 'P7 Blue', 'Mr. Kiggundu Robert', '+256 772 801 412', '2020-02-03', 'Active'],
+      ['HMS/2026/002', 'Babirye Faith', 'Female', '2013-07-19', 'P7 Blue', 'Mrs. Namazzi Harriet', '+256 701 344 920', '2020-02-03', 'Active'],
+      ['HMS/2026/003', 'Ochieng Daniel', 'Male', '2013-01-25', 'P7 Blue', 'Mr. Ochieng Moses', '+256 782 912 304', '2021-02-08', 'Active'],
+      ['HMS/2026/004', 'Nabukenya Winnie', 'Female', '2013-09-02', 'P7 Blue', 'Ms. Nambi Florence', '+256 774 510 228', '2020-02-05', 'Active'],
+      ['HMS/2026/005', 'Kyagulanyi Ivan', 'Male', '2012-11-14', 'P7 Blue', 'Mr. Kyagulanyi Peter', '+256 752 618 773', '2021-02-01', 'Active'],
+      ['HMS/2026/006', 'Akello Joy', 'Female', '2013-03-28', 'P7 Red', 'Mrs. Akello Beatrice', '+256 772 225 619', '2020-02-04', 'Active'],
+      ['HMS/2026/007', 'Mukasa Trevor', 'Male', '2013-06-08', 'P7 Red', 'Mr. Mukasa Francis', '+256 704 890 112', '2021-05-10', 'Active'],
+      ['HMS/2026/008', 'Nansubuga Brenda', 'Female', '2013-12-01', 'P7 Red', 'Mrs. Nakimera Ruth', '+256 781 402 556', '2020-02-10', 'Active'],
+      ['HMS/2026/009', 'Ssali Joseph', 'Male', '2012-08-17', 'P7 Red', 'Mr. Ssali Edward', '+256 779 114 820', '2022-02-07', 'Active'],
+      ['HMS/2026/010', 'Namutebi Gloria', 'Female', '2013-05-21', 'P7 Red', 'Mr. Lutalo Henry', '+256 702 631 990', '2020-02-03', 'Active'],
+      ['HMS/2026/011', 'Apio Mercy', 'Female', '2014-02-11', 'P6 North', 'Mr. Odongo Samuel', '+256 772 908 441', '2021-02-03', 'Active'],
+      ['HMS/2026/012', 'Lubega Samuel', 'Male', '2014-10-05', 'P6 North', 'Mrs. Lubega Justine', '+256 701 774 203', '2022-02-07', 'Active'],
+      ['HMS/2026/013', 'Nakitende Ruth', 'Female', '2014-06-30', 'P6 North', 'Mr. Ssenyonga Paul', '+256 782 550 118', '2021-02-04', 'Active'],
+      ['HMS/2026/014', 'Twinomujuni Isaac', 'Male', '2015-03-15', 'P5 East', 'Mrs. Kyomugisha Anne', '+256 775 301 944', '2022-02-09', 'Active'],
+      ['HMS/2026/015', 'Namazzi Peace', 'Female', '2015-09-22', 'P5 East', 'Mr. Wasswa George', '+256 703 812 507', '2023-02-06', 'Active'],
+      ['HMS/2026/016', 'Kaggwa Solomon', 'Male', '2015-01-09', 'P5 East', 'Mrs. Kaggwa Proscovia', '+256 772 119 685', '2022-02-14', 'Inactive'],
+    ];
+
+    for (const st of studentSeeds) {
+      const classId = classMap.get(st[4])!;
+      insertStudent.run(st[0], st[1], st[2], st[3], classId, st[5], st[6], st[7], st[8]);
+    }
+
+    const studentMap = new Map<string, number>();
+    const allStudents = db.prepare('SELECT id, admission_number FROM students').all() as Array<{
+      id: number;
+      admission_number: string;
+    }>;
+    for (const s of allStudents) {
+      studentMap.set(s.admission_number, s.id);
+    }
+
+    // 4. Seed Finance Payments (Term 2 2026)
+    const insertPayment = db.prepare(
+      `INSERT INTO finance_payments (receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, recorded_by, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const paymentSeeds: Array<[string, string, string, number, string, string, string, string]> = [
+      ['RCT-2026-1001', 'HMS/2026/001', 'Term 2 2026', 550000, 'Bank Deposit', '2026-05-18', 'Ms. Namukasa Esther', 'Full term tuition cleared via Stanbic'],
+      ['RCT-2026-1002', 'HMS/2026/002', 'Term 2 2026', 350000, 'Mobile Money', '2026-05-19', 'Ms. Namukasa Esther', 'MTN MoMo installment 1'],
+      ['RCT-2026-1003', 'HMS/2026/002', 'Term 2 2026', 200000, 'Mobile Money', '2026-06-02', 'Ms. Namukasa Esther', 'MTN MoMo balance completion'],
+      ['RCT-2026-1004', 'HMS/2026/003', 'Term 2 2026', 400000, 'Cash', '2026-05-20', 'Ms. Namukasa Esther', 'Part payment at Bursar office'],
+      ['RCT-2026-1005', 'HMS/2026/004', 'Term 2 2026', 550000, 'Bank Deposit', '2026-05-21', 'Ms. Namukasa Esther', 'Centenary Bank slip #4481'],
+      ['RCT-2026-1006', 'HMS/2026/005', 'Term 2 2026', 300000, 'Mobile Money', '2026-05-25', 'Ms. Namukasa Esther', 'Airtel Money partial tuition'],
+      ['RCT-2026-1007', 'HMS/2026/006', 'Term 2 2026', 550000, 'Bank Deposit', '2026-05-18', 'Ms. Namukasa Esther', 'Full P7 tuition paid'],
+      ['RCT-2026-1008', 'HMS/2026/007', 'Term 2 2026', 250000, 'Cash', '2026-05-27', 'Ms. Namukasa Esther', 'First installment'],
+      ['RCT-2026-1009', 'HMS/2026/008', 'Term 2 2026', 550000, 'Mobile Money', '2026-05-29', 'Ms. Namukasa Esther', 'Full term tuition cleared'],
+      ['RCT-2026-1010', 'HMS/2026/009', 'Term 2 2026', 450000, 'Cash', '2026-06-01', 'Ms. Namukasa Esther', 'Balance UGX 100,000 pledged mid-term'],
+      ['RCT-2026-1011', 'HMS/2026/010', 'Term 2 2026', 550000, 'Bank Deposit', '2026-06-03', 'Ms. Namukasa Esther', 'Dfcu Bank school fees'],
+      ['RCT-2026-1012', 'HMS/2026/011', 'Term 2 2026', 480000, 'Mobile Money', '2026-05-22', 'Ms. Namukasa Esther', 'P6 full tuition cleared'],
+      ['RCT-2026-1013', 'HMS/2026/012', 'Term 2 2026', 300000, 'Cash', '2026-05-26', 'Ms. Namukasa Esther', 'Installment 1'],
+      ['RCT-2026-1014', 'HMS/2026/013', 'Term 2 2026', 480000, 'Bank Deposit', '2026-06-04', 'Ms. Namukasa Esther', 'Cleared P6 tuition'],
+      ['RCT-2026-1015', 'HMS/2026/014', 'Term 2 2026', 450000, 'Mobile Money', '2026-05-24', 'Ms. Namukasa Esther', 'P5 tuition cleared'],
+      ['RCT-2026-1016', 'HMS/2026/015', 'Term 2 2026', 250000, 'Cash', '2026-06-05', 'Ms. Namukasa Esther', 'Part payment'],
+    ];
+
+    for (const p of paymentSeeds) {
+      const studentId = studentMap.get(p[1])!;
+      insertPayment.run(p[0], studentId, p[2], p[3], p[4], p[5], p[6], p[7]);
+    }
+
+    for (const s of allStudents) {
+      recalculateStudentBalance(db, s.id);
+    }
+
+    // 5. Seed Expenses
+    const insertExpense = db.prepare(
+      `INSERT INTO expenses (expense_code, title, category, amount, expense_date, approved_by, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    const expenseSeeds: Array<[string, string, string, number, string, string, string]> = [
+      ['EXP-2026-001', 'May Staff Monthly Payroll', 'Salaries', 2100000, '2026-05-30', 'Mr. Ssemakula David', 'Advance payroll disbursement batch'],
+      ['EXP-2026-002', 'Posho, Beans & Cooking Oil (Term 2)', 'Food & Kitchen', 1250000, '2026-05-15', 'Mr. Ssemakula David', '12 bags maize flour, 6 bags beans'],
+      ['EXP-2026-003', 'UMEME Power & NWSC Water Bills', 'Utilities', 420000, '2026-05-22', 'Ms. Namukasa Esther', 'Campus electricity & piped water'],
+      ['EXP-2026-004', 'UNEB Mock Papers, Chalk & Reams', 'Stationery', 360000, '2026-05-28', 'Mr. Ssemakula David', 'P7 mock sets & 15 cartons A4 paper'],
+      ['EXP-2026-005', 'Classroom Desks & Roof Gutter Repair', 'Maintenance', 285000, '2026-06-02', 'Mr. Ssemakula David', 'P6 North carpentry maintenance'],
+      ['EXP-2026-006', 'Firewood & Kitchen Charcoal Supply', 'Food & Kitchen', 310000, '2026-06-06', 'Ms. Namukasa Esther', 'Monthly kitchen fuel delivery'],
+    ];
+    for (const e of expenseSeeds) {
+      insertExpense.run(...e);
+    }
+
+    // 6. Seed Academic Marks (All 10 P7 candidates + P5/P6 sample marks)
+    const insertMark = db.prepare(
+      `INSERT INTO academic_marks (
+         student_id, term_year, exam_name,
+         english_score, math_score, science_score, sst_score,
+         english_grade, math_grade, science_grade, sst_grade,
+         total_marks, aggregate_score, division, recorded_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const marksSeeds: Array<[string, string, string, number, number, number, number, string]> = [
+      // P7 Blue
+      ['HMS/2026/001', 'Term 2 2026', 'PLE Mock 1', 92, 95, 91, 88, 'Mrs. Nakato Grace'], // Agg 5, Div 1
+      ['HMS/2026/002', 'Term 2 2026', 'PLE Mock 1', 86, 84, 90, 82, 'Mrs. Nakato Grace'], // Agg 7, Div 1
+      ['HMS/2026/003', 'Term 2 2026', 'PLE Mock 1', 78, 82, 75, 80, 'Mrs. Nakato Grace'], // Agg 10, Div 1
+      ['HMS/2026/004', 'Term 2 2026', 'PLE Mock 1', 74, 68, 72, 76, 'Mrs. Nakato Grace'], // Agg 13, Div 2
+      ['HMS/2026/005', 'Term 2 2026', 'PLE Mock 1', 64, 58, 66, 61, 'Mrs. Nakato Grace'], // Agg 17, Div 2
+      // P7 Red
+      ['HMS/2026/006', 'Term 2 2026', 'PLE Mock 1', 91, 89, 85, 90, 'Mr. Okello Patrick'], // Agg 6, Div 1
+      ['HMS/2026/007', 'Term 2 2026', 'PLE Mock 1', 68, 74, 71, 65, 'Mr. Okello Patrick'], // Agg 14, Div 2
+      ['HMS/2026/008', 'Term 2 2026', 'PLE Mock 1', 81, 77, 83, 79, 'Mr. Okello Patrick'], // Agg 10, Div 1
+      ['HMS/2026/009', 'Term 2 2026', 'PLE Mock 1', 52, 48, 56, 54, 'Mr. Okello Patrick'], // Agg 24, Div 3
+      ['HMS/2026/010', 'Term 2 2026', 'PLE Mock 1', 62, 65, 59, 68, 'Mr. Okello Patrick'], // Agg 17, Div 2
+      // P6 North & P5 East
+      ['HMS/2026/011', 'Term 2 2026', 'Mid-Term Exam', 85, 80, 88, 82, 'Ms. Tumusiime Sarah'],
+      ['HMS/2026/012', 'Term 2 2026', 'Mid-Term Exam', 72, 76, 70, 69, 'Ms. Tumusiime Sarah'],
+      ['HMS/2026/013', 'Term 2 2026', 'Mid-Term Exam', 88, 91, 84, 86, 'Ms. Tumusiime Sarah'],
+      ['HMS/2026/014', 'Term 2 2026', 'Mid-Term Exam', 79, 84, 75, 77, 'Mr. Mugisha Brian'],
+      ['HMS/2026/015', 'Term 2 2026', 'Mid-Term Exam', 67, 71, 65, 70, 'Mr. Mugisha Brian'],
+    ];
+
+    for (const m of marksSeeds) {
+      const studentId = studentMap.get(m[0])!;
+      const res = calculatePleResults(m[3], m[4], m[5], m[6]);
+      insertMark.run(
+        studentId,
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        m[6],
+        res.english_grade,
+        res.math_grade,
+        res.science_grade,
+        res.sst_grade,
+        res.total_marks,
+        res.aggregate_score,
+        res.division,
+        m[7]
+      );
+    }
+
+    // 7. Seed Initial Audit Log Entries
+    recordActivityLog(db, {
+      user_id: null,
+      username: 'system',
+      user_role: 'system',
+      action: 'DATABASE_SEEDED',
+      module: 'system',
+      details: 'Initialized HANNA SMS database with 11 classes, 7 staff, 16 students, 16 fee receipts, 6 expenses, and 15 exam records.',
+    });
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
