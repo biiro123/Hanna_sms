@@ -1,14 +1,80 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Eye, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { apiFetch } from '../lib/api.ts';
+import {
+  CreditCard,
+  Eye,
+  Pencil,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
 import type { AcademicMark, AuthUser, FinancePayment, SchoolClass, Student } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
+import { SchoolCrest } from './SchoolCrest.tsx';
 
 interface StudentsViewProps {
   user: AuthUser;
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
+}
+
+const AuthPhoto: React.FC<{
+  src: string | null;
+  alt: string;
+  className?: string;
+  fallbackText?: string;
+}> = ({ src, alt, className = 'w-11 h-11 rounded-full object-cover', fallbackText = 'No Photo' }) => {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let currentUrl: string | null = null;
+    setFailed(false);
+    if (!src) {
+      setObjectUrl(null);
+      return;
+    }
+
+    apiFetchBlob(src)
+      .then((blob) => {
+        if (!active) return;
+        currentUrl = URL.createObjectURL(blob);
+        setObjectUrl(currentUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [src]);
+
+  if (!src || failed || !objectUrl) {
+    return (
+      <span className="inline-flex items-center justify-center text-[11px] font-medium text-slate-400">
+        {fallbackText}
+      </span>
+    );
+  }
+
+  return <img src={objectUrl} alt={alt} className={className} />;
+};
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new Error('Failed to read selected file.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export const StudentsView: React.FC<StudentsViewProps> = ({
@@ -28,6 +94,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [generatingId, setGeneratingId] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [profileOpen, setProfileOpen] = useState(false);
@@ -36,6 +104,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     payments: FinancePayment[];
     marks: AcademicMark[];
   } | null>(null);
+
+  const [idCardStudent, setIdCardStudent] = useState<Student | null>(null);
 
   // Form fields
   const [admissionNumber, setAdmissionNumber] = useState('');
@@ -46,6 +116,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [guardianName, setGuardianName] = useState('');
   const [guardianPhone, setGuardianPhone] = useState('+256 ');
   const [admissionDate, setAdmissionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [passportPhoto, setPassportPhoto] = useState<string | null>(null);
   const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
 
   const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
@@ -78,10 +149,23 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     void loadData();
   }, [loadData]);
 
+  const fetchNextAdmissionNumber = useCallback(async () => {
+    setGeneratingId(true);
+    try {
+      const res = await apiFetch<{ admission_number: string }>('/api/students/next-id');
+      setAdmissionNumber(res.admission_number);
+    } catch {
+      const year = new Date().getFullYear();
+      const fallback = `HMS/${year}/${String(students.length + 1).padStart(3, '0')}`;
+      setAdmissionNumber(fallback);
+    } finally {
+      setGeneratingId(false);
+    }
+  }, [students.length]);
+
   const openCreateModal = useCallback(() => {
     setEditing(null);
-    const nextNum = String(students.length + 1).padStart(3, '0');
-    setAdmissionNumber(`HMS/2026/${nextNum}`);
+    setAdmissionNumber('');
     setFullName('');
     setGender('Female');
     setDateOfBirth('2014-05-15');
@@ -89,10 +173,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setGuardianName('');
     setGuardianPhone('+256 772 ');
     setAdmissionDate(new Date().toISOString().slice(0, 10));
+    setPassportPhoto(null);
     setStatus('Active');
     setFormError(null);
     setModalOpen(true);
-  }, [students.length, classes]);
+    void fetchNextAdmissionNumber();
+  }, [classes, fetchNextAdmissionNumber]);
 
   useEffect(() => {
     if (openCreateOnMount && classes.length > 0) {
@@ -111,9 +197,30 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setGuardianName(s.guardian_name);
     setGuardianPhone(s.guardian_phone);
     setAdmissionDate(s.admission_date);
+    setPassportPhoto(s.passport_photo);
     setStatus(s.status);
     setFormError(null);
     setModalOpen(true);
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError(null);
+    setUploadingPhoto(true);
+    try {
+      const dataBase64 = await readFileAsBase64(file);
+      const res = await apiFetch<{ path: string }>('/api/students/upload', {
+        method: 'POST',
+        body: JSON.stringify({ dataBase64 }),
+      });
+      setPassportPhoto(res.path);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Student photo upload failed.');
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = '';
+    }
   };
 
   const openProfile = async (id: number) => {
@@ -136,7 +243,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setSaving(true);
     try {
       const payload = {
-        admission_number: admissionNumber,
+        admission_number: admissionNumber.trim(),
         full_name: fullName,
         gender,
         date_of_birth: dateOfBirth,
@@ -144,6 +251,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         guardian_name: guardianName,
         guardian_phone: guardianPhone,
         admission_date: admissionDate,
+        passport_photo: passportPhoto,
         status,
       };
       if (editing) {
@@ -180,11 +288,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">Student Registry</h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Enrolled learners across Nursery through Primary Seven
+            Enrolled learners, passport photos, automatic IDs, and student ID cards
           </p>
         </div>
         {canEdit && (
@@ -200,7 +308,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       </div>
 
       {/* Filters */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="no-print rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="relative lg:col-span-2">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -237,16 +345,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
+        <div className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
       )}
 
       {/* Responsive Table */}
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="no-print rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
-                <th className="py-3 px-4">Admission No.</th>
+              <tr className="bg-blue-600 text-white text-xs font-semibold tracking-wide uppercase">
+                <th className="py-3 px-4 text-center">Photo</th>
+                <th className="py-3 px-4">Student ID</th>
                 <th className="py-3 px-4">Student Name</th>
                 <th className="py-3 px-4">Class</th>
                 <th className="py-3 px-4">Guardian Contact</th>
@@ -258,26 +367,36 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={isFinanceAuthorized ? 7 : 6} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={isFinanceAuthorized ? 8 : 7} className="py-10 text-center text-sm text-slate-500">
                     Loading student records...
                   </td>
                 </tr>
               ) : students.length === 0 ? (
                 <tr>
-                  <td colSpan={isFinanceAuthorized ? 7 : 6} className="py-10 text-center text-sm text-slate-500">
+                  <td colSpan={isFinanceAuthorized ? 8 : 7} className="py-10 text-center text-sm text-slate-500">
                     No students match the current filters.
                   </td>
                 </tr>
               ) : (
                 students.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-50/80">
-                    <td className="py-3 px-4 font-mono text-xs font-medium text-slate-700 whitespace-nowrap">
+                    <td className="py-3 px-4 text-center">
+                      <div className="inline-flex items-center justify-center w-11 h-11 rounded-full border border-blue-200 bg-slate-50 overflow-hidden">
+                        <AuthPhoto
+                          src={s.passport_photo}
+                          alt={`${s.full_name} passport photo`}
+                          className="w-11 h-11 rounded-full object-cover"
+                          fallbackText="No Photo"
+                        />
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-blue-700 whitespace-nowrap">
                       {s.admission_number}
                     </td>
                     <td className="py-3 px-4">
                       <button
                         type="button"
-                        onClick={() => openProfile(s.id)}
+                        onClick={() => void openProfile(s.id)}
                         className="font-semibold text-slate-900 hover:text-blue-700 text-left cursor-pointer"
                       >
                         {s.full_name}
@@ -311,35 +430,47 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => openProfile(s.id)}
+                          onClick={() => void openProfile(s.id)}
                           title="View Student Profile"
-                          className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-md bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-600 transition-colors cursor-pointer"
                         >
-                          <Eye className="w-4 h-4" />
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>View</span>
                         </button>
                         {canEdit && (
                           <button
                             type="button"
                             onClick={() => openEditModal(s)}
                             title="Edit Student"
-                            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-md bg-orange-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-orange-600 transition-colors cursor-pointer"
                           >
-                            <Pencil className="w-4 h-4" />
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
                           </button>
                         )}
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => handleDelete(s)}
+                            onClick={() => void handleDelete(s)}
                             title="Delete Student"
-                            className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-md bg-red-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-600 transition-colors cursor-pointer"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setIdCardStudent(s)}
+                          title="Generate Student ID Card"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors cursor-pointer"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>ID Card</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -354,7 +485,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       <Modal
         open={modalOpen}
         title={editing ? 'Update Student Record' : 'Register New Student'}
-        subtitle="All changes are recorded in the school audit log."
+        subtitle="Upload student passport photo (JPG/PNG/WebP). Student ID is automatically generated."
+        maxWidthClass="max-w-2xl"
         onClose={() => setModalOpen(false)}
       >
         <form onSubmit={handleSave} className="space-y-4">
@@ -362,16 +494,75 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
 
+          {/* Student Passport Photo Upload */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-16 h-16 rounded-full border border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                <AuthPhoto
+                  src={passportPhoto}
+                  alt="Student passport preview"
+                  className="w-16 h-16 rounded-full object-cover"
+                  fallbackText="Photo"
+                />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-800">Student Passport Photo</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">JPEG, PNG, or WebP up to 3 MB for registry & ID card</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
+                <Upload className="w-3.5 h-3.5 text-blue-700" />
+                <span>{uploadingPhoto ? 'Uploading...' : passportPhoto ? 'Replace Photo' : 'Upload Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handlePhotoUpload}
+                  disabled={uploadingPhoto}
+                  className="sr-only"
+                />
+              </label>
+              {passportPhoto && (
+                <button
+                  type="button"
+                  onClick={() => setPassportPhoto(null)}
+                  title="Remove photo"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Remove</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Admission Number</label>
-              <input
-                type="text"
-                required
-                value={admissionNumber}
-                onChange={(e) => setAdmissionNumber(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
-              />
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Student Admission ID {!editing && <span className="text-emerald-700">(Auto-Generated)</span>}
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  required={Boolean(editing)}
+                  value={admissionNumber}
+                  onChange={(e) => setAdmissionNumber(e.target.value)}
+                  placeholder={generatingId ? 'Generating ID...' : 'Auto-generated (e.g. HMS/2026/017)'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+                />
+                {!editing && (
+                  <button
+                    type="button"
+                    onClick={() => void fetchNextAdmissionNumber()}
+                    disabled={generatingId}
+                    title="Auto-generate next unique Student ID"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${generatingId ? 'animate-spin' : ''}`} />
+                    <span>Auto</span>
+                  </button>
+                )}
+              </div>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
@@ -485,7 +676,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || uploadingPhoto}
               className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
             >
               {saving ? 'Saving...' : editing ? 'Save Changes' : 'Register Student'}
@@ -508,21 +699,42 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       >
         {profileData && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm pb-4 border-b border-slate-200">
-              <div>
-                <p className="text-xs text-slate-500">Gender & DOB</p>
-                <p className="font-medium text-slate-900">
-                  {profileData.student.gender} · {profileData.student.date_of_birth}
-                </p>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-4 border-b border-slate-200">
+              <div className="w-20 h-20 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                <AuthPhoto
+                  src={profileData.student.passport_photo}
+                  alt={profileData.student.full_name}
+                  className="w-20 h-20 rounded-full object-cover"
+                  fallbackText="No Photo"
+                />
               </div>
-              <div>
-                <p className="text-xs text-slate-500">Guardian</p>
-                <p className="font-medium text-slate-900">{profileData.student.guardian_name}</p>
-                <p className="font-mono text-xs text-slate-500">{profileData.student.guardian_phone}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Admission Date</p>
-                <p className="font-mono text-slate-900">{profileData.student.admission_date}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm flex-1">
+                <div>
+                  <p className="text-xs text-slate-500">Gender & DOB</p>
+                  <p className="font-medium text-slate-900">
+                    {profileData.student.gender} · {profileData.student.date_of_birth}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Guardian</p>
+                  <p className="font-medium text-slate-900">{profileData.student.guardian_name}</p>
+                  <p className="font-mono text-xs text-slate-500">{profileData.student.guardian_phone}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Admission Date</p>
+                  <p className="font-mono text-slate-900">{profileData.student.admission_date}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIdCardStudent(profileData.student);
+                      setProfileOpen(false);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Open ID Card</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -615,6 +827,72 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   </table>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Printable Student ID Card Modal */}
+      <Modal
+        open={Boolean(idCardStudent)}
+        title="Student Identity Card"
+        subtitle="Hanna Islamic Primary School · Kampala, Uganda"
+        onClose={() => setIdCardStudent(null)}
+      >
+        {idCardStudent && (
+          <div className="space-y-4">
+            <div className="mx-auto max-w-sm rounded-xl border border-slate-300 bg-white overflow-hidden shadow-sm">
+              <div className="bg-[#135332] px-4 py-3 text-white flex items-center gap-3">
+                <div className="bg-white rounded-md p-1 shrink-0">
+                  <SchoolCrest className="w-10 h-9" />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-display text-xs font-extrabold tracking-wide uppercase truncate">
+                    HANNA ISLAMIC PRIMARY SCHOOL
+                  </p>
+                  <p className="text-[11px] text-emerald-100">Official Student Identity Card</p>
+                </div>
+              </div>
+
+              <div className="p-5 flex items-center gap-4">
+                <div className="w-20 h-24 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                  <AuthPhoto
+                    src={idCardStudent.passport_photo}
+                    alt={idCardStudent.full_name}
+                    className="w-20 h-24 object-cover"
+                    fallbackText="No Photo"
+                  />
+                </div>
+                <div className="min-w-0 space-y-1 text-xs">
+                  <p className="font-display text-base font-bold text-slate-900 leading-tight">
+                    {idCardStudent.full_name}
+                  </p>
+                  <p className="font-mono font-semibold text-blue-700">{idCardStudent.admission_number}</p>
+                  <p className="font-semibold text-slate-800 uppercase">
+                    Class: {idCardStudent.class_label}
+                  </p>
+                  <p className="text-slate-600">
+                    {idCardStudent.gender} · Guardian: {idCardStudent.guardian_name}
+                  </p>
+                  <p className="font-mono text-slate-500">{idCardStudent.guardian_phone}</p>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 flex items-center justify-between text-[11px] text-slate-600">
+                <span>Status: {idCardStudent.status}</span>
+                <span>Valid {new Date().getFullYear()} Academic Year</span>
+              </div>
+            </div>
+
+            <div className="no-print flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#135332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0E4026] cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print ID Card</span>
+              </button>
             </div>
           </div>
         )}

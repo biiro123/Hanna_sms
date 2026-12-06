@@ -22,7 +22,39 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes hanna-marquee {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-hanna-marquee {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+  animation: hanna-marquee 22s linear infinite;
+}
+
+.marquee-wrapper:hover .animate-hanna-marquee {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hanna-marquee {
+    animation: none;
+    transform: translateX(0);
+  }
+}
+
 @media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   body {
     background: #ffffff !important;
     color: #000000 !important;

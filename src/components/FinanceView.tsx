@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { FileDown, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
-import { formatUgx } from '../shared/grading.ts';
+import { formatUgx, numberToUgxWords, parseTermYear } from '../shared/grading.ts';
+import { downloadReceiptPdf } from '../shared/receiptPdf.ts';
 import type { FinancePayment, SchoolClass, Student } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
+import { SchoolCrest } from './SchoolCrest.tsx';
 
 interface FinanceViewProps {
   openCreateOnMount?: boolean;
@@ -165,8 +167,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const pendingCount = filteredBalances.filter((s) => s.fee_balance > 0).length;
   const totalOutstanding = filteredBalances.reduce((acc, s) => acc + s.fee_balance, 0);
 
+  const getReceiptTotals = (payment: FinancePayment) => {
+    const matchedStudent = students.find((s) => s.id === payment.student_id);
+    const termlyFee = payment.termly_fee ?? matchedStudent?.termly_fee ?? 0;
+    const totalPaid = payment.total_paid ?? matchedStudent?.total_paid ?? payment.amount_paid;
+    const balance = payment.student_balance ?? matchedStudent?.fee_balance ?? Math.max(0, termlyFee - totalPaid);
+    return { termlyFee, totalPaid, balance };
+  };
+
   return (
     <div className="space-y-5">
+      <div className={receiptPreview ? 'no-print space-y-5' : 'space-y-5'}>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">Tuition & Fee Ledger</h2>
@@ -406,6 +417,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </div>
         </div>
       )}
+      </div>
 
       {/* Record / Edit Payment Modal */}
       <Modal
@@ -531,70 +543,168 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       {/* Printable Fee Receipt Modal */}
       <Modal
         open={Boolean(receiptPreview)}
-        title="Official School Fee Receipt"
-        subtitle="Hanna Primary School · Kampala, Uganda"
+        title="Official School Payment Receipt"
+        subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja"
         onClose={() => setReceiptPreview(null)}
+        maxWidthClass="max-w-3xl"
+        printable
+        bodyClassName="p-4 sm:p-6 bg-[#F3F6FA] max-h-[82vh] overflow-y-auto"
       >
-        {receiptPreview && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-slate-200 p-4 space-y-3 text-sm">
-              <div className="flex justify-between items-start border-b border-slate-200 pb-3">
-                <div>
-                  <p className="font-display font-bold text-base text-slate-900">HANNA PRIMARY SCHOOL</p>
-                  <p className="text-xs text-slate-500">Bursar Office · Official Tuition Receipt</p>
-                </div>
-                <p className="font-mono text-sm font-bold text-blue-700">{receiptPreview.receipt_number}</p>
+        {receiptPreview && (() => {
+          const totals = getReceiptTotals(receiptPreview);
+          const { termLabel, yearLabel } = parseTermYear(receiptPreview.term_year);
+          const wordsText = numberToUgxWords(receiptPreview.amount_paid);
+          const handlePrint = () => {
+            const prevTitle = document.title;
+            document.title = `Receipt_${receiptPreview.receipt_number}`;
+            window.print();
+            setTimeout(() => {
+              document.title = prevTitle;
+            }, 300);
+          };
+
+          return (
+            <div className="space-y-4">
+              {/* Top-Right Action Bar */}
+              <div className="no-print max-w-[660px] mx-auto flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#16803C] hover:bg-[#126830] px-4 py-2 text-sm font-semibold text-white transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Print Receipt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadReceiptPdf(receiptPreview, totals)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] hover:bg-[#0952AD] px-4 py-2 text-sm font-semibold text-white transition-colors cursor-pointer"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>Export PDF</span>
+                </button>
               </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <p className="text-slate-500">Student Name</p>
-                  <p className="font-semibold text-slate-900">{receiptPreview.student_name}</p>
+
+              {/* Official Receipt Card */}
+              <div className="mx-auto max-w-[660px] bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden print:shadow-none print:border-slate-300">
+                {/* Top Royal Blue Accent Bar */}
+                <div className="h-1.5 w-full bg-[#0B63CE]" />
+
+                <div className="p-6 sm:p-8 space-y-4">
+                  {/* School Crest & Heading */}
+                  <div className="text-center">
+                    <div className="flex justify-center">
+                      <SchoolCrest className="w-16 h-14" />
+                    </div>
+                    <h3 className="mt-2 font-display text-lg sm:text-xl font-extrabold text-[#0B4EA2] tracking-wide uppercase">
+                      HANNA ISLAMIC PRIMARY SCHOOL
+                    </h3>
+                    <p className="text-xs font-medium text-slate-600 uppercase tracking-wide mt-0.5">
+                      P.O BOX 1, BUTALEJA
+                    </p>
+                    <div className="mt-2.5 inline-block rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
+                      OFFICIAL SCHOOL PAYMENT RECEIPT
+                    </div>
+                  </div>
+
+                  {/* Dashed Divider */}
+                  <div className="border-t border-dashed border-slate-300" />
+
+                  {/* Structured Metadata Rows */}
+                  <div className="space-y-2.5 text-xs sm:text-sm text-slate-800">
+                    {/* Row 1: Receipt No & Date */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Receipt No: </span>
+                        <span className="font-mono text-slate-800">{receiptPreview.receipt_number}</span>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Date: </span>
+                        <span className="font-mono text-slate-800">{receiptPreview.payment_date}</span>
+                      </div>
+                    </div>
+
+                    {/* Row 2: Student ID, Class, Term */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Student ID: </span>
+                        <span className="font-mono text-slate-800">{receiptPreview.admission_number}</span>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Class: </span>
+                        <span className="uppercase text-slate-800">{receiptPreview.class_label}</span>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Term: </span>
+                        <span className="uppercase text-slate-800">{termLabel}</span>
+                      </div>
+                    </div>
+
+                    {/* Row 3: Year & Full Name */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <div className="sm:col-span-5 rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Year: </span>
+                        <span className="font-mono text-slate-800">{yearLabel}</span>
+                      </div>
+                      <div className="sm:col-span-7 rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Full Name: </span>
+                        <span className="uppercase text-slate-800">{receiptPreview.student_name}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Highlighted Amount Paid Box */}
+                  <div className="rounded-lg border border-emerald-200 bg-[#EBF7EF] py-3.5 px-4 text-center">
+                    <p className="font-display text-lg sm:text-xl font-bold text-[#0F764A] tabular-nums">
+                      Amount Paid: {formatUgx(receiptPreview.amount_paid)}
+                    </p>
+                  </div>
+
+                  {/* Highlighted Amount in Words Box */}
+                  <div className="rounded-lg border border-amber-200 bg-[#FFF8EB] py-2.5 px-4 text-xs sm:text-sm text-slate-800">
+                    <span className="font-bold text-slate-900">Amount in Words: </span>
+                    <span className="uppercase">{wordsText}</span>
+                  </div>
+
+                  {/* Financial Summary 2x2 Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-sm text-slate-800">
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5 tabular-nums">
+                      <span className="font-bold text-slate-900">Total Fees: </span>
+                      <span>{formatUgx(totals.termlyFee)}</span>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5 tabular-nums">
+                      <span className="font-bold text-slate-900">Total Paid: </span>
+                      <span>{formatUgx(totals.totalPaid)}</span>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5 tabular-nums">
+                      <span className="font-bold text-slate-900">Balance: </span>
+                      <span>{formatUgx(totals.balance)}</span>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                      <span className="font-bold text-slate-900">Payment Method: </span>
+                      <span>{receiptPreview.payment_method}</span>
+                    </div>
+                  </div>
+
+                  {/* Signature & Stamp Footer */}
+                  <div className="pt-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs sm:text-sm text-slate-700">
+                    <div>
+                      <span>Bursar Signature: </span>
+                      <span className="inline-block w-32 border-b border-slate-500 align-baseline ml-1" />
+                    </div>
+                    <div>
+                      <span>School Stamp: </span>
+                      <span className="inline-block w-32 border-b border-slate-500 align-baseline ml-1" />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-slate-500">Admission No. & Class</p>
-                  <p className="font-mono text-slate-900">
-                    {receiptPreview.admission_number} · {receiptPreview.class_label}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-500">Term & Payment Date</p>
-                  <p className="text-slate-900">
-                    {receiptPreview.term_year} · {receiptPreview.payment_date}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-500">Payment Method</p>
-                  <p className="text-slate-900">{receiptPreview.payment_method}</p>
-                </div>
+
+                {/* Bottom Emerald Green Accent Bar */}
+                <div className="h-1.5 w-full bg-[#0A8F3E]" />
               </div>
-              <div className="border-t border-slate-200 pt-3 flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-600">Amount Received</span>
-                <span className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
-                  {formatUgx(receiptPreview.amount_paid)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs text-slate-600">
-                <span>Remaining Term Balance</span>
-                <span className="font-mono font-semibold tabular-nums">
-                  {formatUgx(receiptPreview.student_balance ?? 0)}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
-                Recorded by: {receiptPreview.recorded_by}
-              </p>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print Receipt</span>
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
     </div>
   );

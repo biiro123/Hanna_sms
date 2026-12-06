@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS `staff` (
   `full_name` VARCHAR(120) NOT NULL,
   `role` ENUM('Teacher', 'Bursar', 'Administrator', 'Support Staff') NOT NULL,
   `assigned_class_subjects` VARCHAR(160) NOT NULL,
+  `qualification` VARCHAR(160) NOT NULL DEFAULT '',
+  `qualification_pdf` VARCHAR(255) DEFAULT NULL,
+  `passport_photo` VARCHAR(255) DEFAULT NULL,
   `phone_number` VARCHAR(32) NOT NULL,
   `email` VARCHAR(120) NOT NULL,
   `monthly_salary` INT NOT NULL DEFAULT 0,
@@ -49,6 +52,7 @@ CREATE TABLE IF NOT EXISTS `students` (
   `guardian_name` VARCHAR(120) NOT NULL,
   `guardian_phone` VARCHAR(32) NOT NULL,
   `admission_date` DATE NOT NULL,
+  `passport_photo` VARCHAR(255) DEFAULT NULL,
   `fee_balance` INT NOT NULL DEFAULT 0,
   `status` ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -117,13 +121,13 @@ CREATE TABLE IF NOT EXISTS `activity_logs` (
 ) ENGINE=InnoDB;
 
 -- Sample Ugandan Primary School Data
-INSERT IGNORE INTO `staff` (`id`, `staff_id`, `full_name`, `role`, `assigned_class_subjects`, `phone_number`, `email`, `monthly_salary`, `status`) VALUES
-(1, 'STF-001', 'Mr. Ssemakula David', 'Administrator', 'Headteacher - Administration', '+256 772 410 890', 'headteacher@hannaprimary.ac.ug', 2400000, 'Active'),
-(2, 'STF-002', 'Ms. Namukasa Esther', 'Bursar', 'School Bursar - Tuition & Payroll', '+256 701 552 318', 'bursar@hannaprimary.ac.ug', 1550000, 'Active'),
-(3, 'STF-003', 'Mrs. Nakato Grace', 'Teacher', 'P7 Blue - Mathematics & Science', '+256 774 889 120', 'g.nakato@hannaprimary.ac.ug', 1200000, 'Active'),
-(4, 'STF-004', 'Mr. Okello Patrick', 'Teacher', 'P7 Red - English & SST', '+256 782 334 901', 'p.okello@hannaprimary.ac.ug', 1150000, 'Active'),
-(5, 'STF-005', 'Ms. Tumusiime Sarah', 'Teacher', 'P6 North - Science & SST', '+256 704 219 640', 's.tumusiime@hannaprimary.ac.ug', 1050000, 'Active'),
-(6, 'STF-006', 'Mr. Mugisha Brian', 'Teacher', 'P5 East - Mathematics & English', '+256 779 612 405', 'b.mugisha@hannaprimary.ac.ug', 980000, 'Active');
+INSERT IGNORE INTO `staff` (`id`, `staff_id`, `full_name`, `role`, `assigned_class_subjects`, `qualification`, `phone_number`, `email`, `monthly_salary`, `status`) VALUES
+(1, 'STF-001', 'Mr. Ssemakula David', 'Administrator', 'Headteacher - Administration', 'Master of Education Leadership', '+256 772 410 890', 'headteacher@hannaprimary.ac.ug', 2400000, 'Active'),
+(2, 'STF-002', 'Ms. Namukasa Esther', 'Bursar', 'School Bursar - Tuition & Payroll', 'Bachelor of Commerce (Accounting)', '+256 701 552 318', 'bursar@hannaprimary.ac.ug', 1550000, 'Active'),
+(3, 'STF-003', 'Mrs. Nakato Grace', 'Teacher', 'P7 Blue - Mathematics & Science', 'Bachelor of Education (Primary)', '+256 774 889 120', 'g.nakato@hannaprimary.ac.ug', 1200000, 'Active'),
+(4, 'STF-004', 'Mr. Okello Patrick', 'Teacher', 'P7 Red - English & SST', 'Diploma in Primary Education', '+256 782 334 901', 'p.okello@hannaprimary.ac.ug', 1150000, 'Active'),
+(5, 'STF-005', 'Ms. Tumusiime Sarah', 'Teacher', 'P6 North - Science & SST', 'Bachelor of Education (Science)', '+256 704 219 640', 's.tumusiime@hannaprimary.ac.ug', 1050000, 'Active'),
+(6, 'STF-006', 'Mr. Mugisha Brian', 'Teacher', 'P5 East - Mathematics & English', 'Grade III Teacher Certificate', '+256 779 612 405', 'b.mugisha@hannaprimary.ac.ug', 980000, 'Active');
 
 INSERT IGNORE INTO `classes` (`id`, `class_name`, `stream`, `class_teacher_id`, `termly_tuition_fee`) VALUES
 (1, 'Baby Class', 'Sunbeam', NULL, 320000),

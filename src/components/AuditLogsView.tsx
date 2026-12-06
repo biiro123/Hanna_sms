@@ -235,7 +235,7 @@ export const AuditLogsView: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
+                <tr className="bg-[#0B4EA2] text-white text-xs font-semibold">
                   <th className="py-3 px-4">Timestamp</th>
                   <th className="py-3 px-4">User & Role</th>
                   <th className="py-3 px-4">Module / Action</th>
@@ -296,18 +296,20 @@ export const AuditLogsView: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
+                <tr className="bg-[#0B4EA2] text-white text-xs font-semibold">
+                  <th className="py-3 px-4">ID</th>
                   <th className="py-3 px-4">Username</th>
                   <th className="py-3 px-4">Staff Member</th>
                   <th className="py-3 px-4">Role</th>
                   <th className="py-3 px-4">Scope</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 text-right">Reset Password / Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {users.map((u) => (
+              <tbody className="divide-y divide-slate-200 text-sm">
+                {users.map((u, idx) => (
                   <tr key={u.id} className="hover:bg-slate-50/80">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums">{idx + 1}</td>
                     <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-800">{u.username}</td>
                     <td className="py-3 px-4 font-medium text-slate-900">{u.full_name}</td>
                     <td className="py-3 px-4 text-xs font-semibold text-blue-700 uppercase">{u.role}</td>

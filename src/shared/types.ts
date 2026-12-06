@@ -15,6 +15,9 @@ export interface StaffMember {
   full_name: string;
   role: 'Teacher' | 'Bursar' | 'Administrator' | 'Support Staff';
   assigned_class_subjects: string;
+  qualification: string;
+  qualification_pdf: string | null;
+  passport_photo: string | null;
   phone_number: string;
   email: string;
   monthly_salary: number | null;
@@ -44,6 +47,7 @@ export interface Student {
   guardian_name: string;
   guardian_phone: string;
   admission_date: string;
+  passport_photo: string | null;
   fee_balance: number;
   total_paid: number;
   termly_fee: number;

@@ -7,6 +7,8 @@ interface ModalProps {
   subtitle?: string;
   onClose: () => void;
   maxWidthClass?: string;
+  printable?: boolean;
+  bodyClassName?: string;
   children: React.ReactNode;
 }
 
@@ -16,6 +18,8 @@ export const Modal: React.FC<ModalProps> = ({
   subtitle,
   onClose,
   maxWidthClass = 'max-w-xl',
+  printable = false,
+  bodyClassName = 'p-5 max-h-[80vh] overflow-y-auto',
   children,
 }) => {
   useEffect(() => {
@@ -31,18 +35,24 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 overflow-y-auto"
+      className={`${
+        printable
+          ? 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 overflow-y-auto print:static print:inset-auto print:block print:p-0 print:bg-white'
+          : 'no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 overflow-y-auto'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
     >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="no-print fixed inset-0" onClick={onClose} aria-hidden="true" />
       <div
-        className={`relative z-10 w-full ${maxWidthClass} rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden my-auto`}
+        className={`relative z-10 w-full ${maxWidthClass} rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden my-auto ${
+          printable ? 'print:border-0 print:shadow-none print:max-w-none print:rounded-none print:my-0' : ''
+        }`}
       >
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
+        <div className="no-print flex items-start justify-between gap-4 px-5 py-3.5 border-b border-slate-200 bg-white">
           <div>
-            <h2 id="modal-title" className="font-display text-lg font-bold text-slate-900">
+            <h2 id="modal-title" className="font-display text-base font-bold text-slate-900">
               {title}
             </h2>
             {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
@@ -56,7 +66,13 @@ export const Modal: React.FC<ModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-5 max-h-[80vh] overflow-y-auto">{children}</div>
+        <div
+          className={`${bodyClassName} ${
+            printable ? 'print:max-h-none print:overflow-visible print:p-0 print:bg-white' : ''
+          }`}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

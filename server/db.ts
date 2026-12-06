@@ -44,6 +44,9 @@ function initSchema(db: DatabaseSync): void {
       full_name TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('Teacher', 'Bursar', 'Administrator', 'Support Staff')),
       assigned_class_subjects TEXT NOT NULL,
+      qualification TEXT NOT NULL DEFAULT '',
+      qualification_pdf TEXT,
+      passport_photo TEXT,
       phone_number TEXT NOT NULL,
       email TEXT NOT NULL,
       monthly_salary INTEGER NOT NULL DEFAULT 0,
@@ -71,6 +74,7 @@ function initSchema(db: DatabaseSync): void {
       guardian_name TEXT NOT NULL,
       guardian_phone TEXT NOT NULL,
       admission_date TEXT NOT NULL,
+      passport_photo TEXT,
       fee_balance INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -135,6 +139,55 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+
+  // Idempotent migration for existing SQLite databases
+  const staffCols = db.prepare('PRAGMA table_info(staff)').all() as Array<{ name: string }>;
+  const colNames = new Set(staffCols.map((c) => c.name));
+  if (!colNames.has('qualification')) {
+    db.exec("ALTER TABLE staff ADD COLUMN qualification TEXT NOT NULL DEFAULT ''");
+    db.exec("UPDATE staff SET qualification = 'Bachelor of Education (Primary)' WHERE role = 'Teacher' AND qualification = ''");
+    db.exec("UPDATE staff SET qualification = 'Master of Education Leadership' WHERE role = 'Administrator' AND qualification = ''");
+    db.exec("UPDATE staff SET qualification = 'Bachelor of Commerce (Accounting)' WHERE role = 'Bursar' AND qualification = ''");
+    db.exec("UPDATE staff SET qualification = 'Certificate in Institutional Catering' WHERE role = 'Support Staff' AND qualification = ''");
+  }
+  if (!colNames.has('qualification_pdf')) {
+    db.exec('ALTER TABLE staff ADD COLUMN qualification_pdf TEXT');
+  }
+  if (!colNames.has('passport_photo')) {
+    db.exec('ALTER TABLE staff ADD COLUMN passport_photo TEXT');
+  }
+
+  const studentCols = db.prepare('PRAGMA table_info(students)').all() as Array<{ name: string }>;
+  const studentColNames = new Set(studentCols.map((c) => c.name));
+  if (!studentColNames.has('passport_photo')) {
+    db.exec('ALTER TABLE students ADD COLUMN passport_photo TEXT');
+  }
+}
+
+export function generateNextAdmissionNumber(db: DatabaseSync): string {
+  const year = new Date().getFullYear();
+  const prefix = `HMS/${year}/`;
+  const rows = db
+    .prepare('SELECT admission_number FROM students WHERE admission_number LIKE ?')
+    .all(`${prefix}%`) as Array<{ admission_number: string }>;
+
+  let maxNum = 0;
+  for (const row of rows) {
+    const suffix = row.admission_number.slice(prefix.length);
+    const parsed = Number.parseInt(suffix, 10);
+    if (Number.isFinite(parsed) && parsed > maxNum) {
+      maxNum = parsed;
+    }
+  }
+
+  let candidateNum = maxNum + 1;
+  let candidate = `${prefix}${String(candidateNum).padStart(3, '0')}`;
+  const checkStmt = db.prepare('SELECT 1 FROM students WHERE admission_number = ?');
+  while (checkStmt.get(candidate)) {
+    candidateNum += 1;
+    candidate = `${prefix}${String(candidateNum).padStart(3, '0')}`;
+  }
+  return candidate;
 }
 
 export function recalculateStudentBalance(db: DatabaseSync, studentId: number): number {
@@ -199,18 +252,18 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
   try {
     // 1. Seed Staff (7 members)
     const insertStaff = db.prepare(
-      `INSERT INTO staff (staff_id, full_name, role, assigned_class_subjects, phone_number, email, monthly_salary, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO staff (staff_id, full_name, role, assigned_class_subjects, qualification, phone_number, email, monthly_salary, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     const staffSeeds = [
-      ['STF-001', 'Mr. Ssemakula David', 'Administrator', 'Headteacher · School Administration', '+256 772 410 890', 'headteacher@hannaprimary.ac.ug', 2400000, 'Active'],
-      ['STF-002', 'Ms. Namukasa Esther', 'Bursar', 'School Bursar · Tuition & Payroll', '+256 701 552 318', 'bursar@hannaprimary.ac.ug', 1550000, 'Active'],
-      ['STF-003', 'Mrs. Nakato Grace', 'Teacher', 'P7 Blue · Mathematics & Science', '+256 774 889 120', 'g.nakato@hannaprimary.ac.ug', 1200000, 'Active'],
-      ['STF-004', 'Mr. Okello Patrick', 'Teacher', 'P7 Red · English & SST', '+256 782 334 901', 'p.okello@hannaprimary.ac.ug', 1150000, 'Active'],
-      ['STF-005', 'Ms. Tumusiime Sarah', 'Teacher', 'P6 North · Science & SST', '+256 704 219 640', 's.tumusiime@hannaprimary.ac.ug', 1050000, 'Active'],
-      ['STF-006', 'Mr. Mugisha Brian', 'Teacher', 'P5 East · Mathematics & English', '+256 779 612 405', 'b.mugisha@hannaprimary.ac.ug', 980000, 'Active'],
-      ['STF-007', 'Mrs. Nantongo Prossy', 'Support Staff', 'School Matron & Kitchen Lead', '+256 752 198 330', 'p.nantongo@hannaprimary.ac.ug', 650000, 'Active'],
+      ['STF-001', 'Mr. Ssemakula David', 'Administrator', 'Headteacher · School Administration', 'Master of Education Leadership', '+256 772 410 890', 'headteacher@hannaprimary.ac.ug', 2400000, 'Active'],
+      ['STF-002', 'Ms. Namukasa Esther', 'Bursar', 'School Bursar · Tuition & Payroll', 'Bachelor of Commerce (Accounting)', '+256 701 552 318', 'bursar@hannaprimary.ac.ug', 1550000, 'Active'],
+      ['STF-003', 'Mrs. Nakato Grace', 'Teacher', 'P7 Blue · Mathematics & Science', 'Bachelor of Education (Primary)', '+256 774 889 120', 'g.nakato@hannaprimary.ac.ug', 1200000, 'Active'],
+      ['STF-004', 'Mr. Okello Patrick', 'Teacher', 'P7 Red · English & SST', 'Diploma in Primary Education', '+256 782 334 901', 'p.okello@hannaprimary.ac.ug', 1150000, 'Active'],
+      ['STF-005', 'Ms. Tumusiime Sarah', 'Teacher', 'P6 North · Science & SST', 'Bachelor of Education (Science)', '+256 704 219 640', 's.tumusiime@hannaprimary.ac.ug', 1050000, 'Active'],
+      ['STF-006', 'Mr. Mugisha Brian', 'Teacher', 'P5 East · Mathematics & English', 'Grade III Teacher Certificate', '+256 779 612 405', 'b.mugisha@hannaprimary.ac.ug', 980000, 'Active'],
+      ['STF-007', 'Mrs. Nantongo Prossy', 'Support Staff', 'School Matron & Kitchen Lead', 'Certificate in Institutional Catering', '+256 752 198 330', 'p.nantongo@hannaprimary.ac.ug', 650000, 'Active'],
     ];
     for (const s of staffSeeds) {
       insertStaff.run(...s);

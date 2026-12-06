@@ -87,3 +87,86 @@ export function formatUgx(amount: number | null | undefined): string {
   }
   return `UGX ${Math.round(amount).toLocaleString('en-UG')}`;
 }
+
+const ONES = [
+  '',
+  'ONE',
+  'TWO',
+  'THREE',
+  'FOUR',
+  'FIVE',
+  'SIX',
+  'SEVEN',
+  'EIGHT',
+  'NINE',
+  'TEN',
+  'ELEVEN',
+  'TWELVE',
+  'THIRTEEN',
+  'FOURTEEN',
+  'FIFTEEN',
+  'SIXTEEN',
+  'SEVENTEEN',
+  'EIGHTEEN',
+  'NINETEEN',
+];
+
+const TENS = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
+
+function chunkToWords(n: number): string {
+  const parts: string[] = [];
+  if (n >= 100) {
+    parts.push(`${ONES[Math.floor(n / 100)]} HUNDRED`);
+    n %= 100;
+  }
+  if (n >= 20) {
+    parts.push(TENS[Math.floor(n / 10)]);
+    if (n % 10 > 0) parts.push(ONES[n % 10]);
+  } else if (n > 0) {
+    parts.push(ONES[n]);
+  }
+  return parts.join(' ');
+}
+
+export function numberToUgxWords(amount: number | null | undefined): string {
+  const value = Math.max(0, Math.round(Number(amount) || 0));
+  if (value === 0) return 'ZERO SHILLINGS ONLY.';
+
+  const scales = [
+    { divisor: 1_000_000_000, label: 'BILLION' },
+    { divisor: 1_000_000, label: 'MILLION' },
+    { divisor: 1_000, label: 'THOUSAND' },
+    { divisor: 1, label: '' },
+  ];
+
+  let remainder = value;
+  const parts: string[] = [];
+  for (const { divisor, label } of scales) {
+    if (remainder >= divisor) {
+      const chunk = Math.floor(remainder / divisor);
+      remainder %= divisor;
+      if (chunk > 0) {
+        const words = chunkToWords(chunk);
+        parts.push(label ? `${words} ${label}` : words);
+      }
+    }
+  }
+
+  return `${parts.join(' ')} SHILLINGS ONLY.`;
+}
+
+export function parseTermYear(termYear: string): { termLabel: string; yearLabel: string } {
+  const raw = String(termYear || '').trim();
+  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  const yearLabel = yearMatch ? yearMatch[1] : String(new Date().getFullYear());
+  const cleanedTerm = raw.replace(/\b(19\d{2}|20\d{2})\b/, '').trim();
+
+  if (/\b(1|one)\b/i.test(cleanedTerm)) return { termLabel: 'TERM ONE', yearLabel };
+  if (/\b(2|two)\b/i.test(cleanedTerm)) return { termLabel: 'TERM TWO', yearLabel };
+  if (/\b(3|three)\b/i.test(cleanedTerm)) return { termLabel: 'TERM THREE', yearLabel };
+
+  return {
+    termLabel: (cleanedTerm || 'TERM TWO').toUpperCase(),
+    yearLabel,
+  };
+}

@@ -12,7 +12,7 @@ async function startServer() {
   // Initialize SQLite database and sample Ugandan primary school dataset
   getDb();
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '10mb' }));
   app.use('/api', createApiRouter());
 
   if (process.env.NODE_ENV === 'production') {

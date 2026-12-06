@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import {
   getClientIp,
@@ -10,6 +13,7 @@ import {
   type AuthenticatedRequest,
 } from './auth.ts';
 import {
+  generateNextAdmissionNumber,
   getDb,
   recalculateClassBalances,
   recalculateStudentBalance,
@@ -21,6 +25,7 @@ import type { AuthUser, UserRole } from '../src/shared/types.ts';
 export function createApiRouter(): Router {
   const router = Router();
   const db = getDb();
+  const UPLOADS_ROOT = path.resolve(process.cwd(), 'data', 'uploads');
 
   // ---------------- AUTHENTICATION & BOOTSTRAP ----------------
 
@@ -543,6 +548,47 @@ export function createApiRouter(): Router {
     res.json({ students });
   });
 
+  router.get('/students/next-id', requireAuth, (_req, res) => {
+    res.json({ admission_number: generateNextAdmissionNumber(db) });
+  });
+
+  router.post('/students/upload', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const { dataBase64 } = req.body ?? {};
+    if (typeof dataBase64 !== 'string' || dataBase64.length === 0) {
+      res.status(400).json({ error: 'Photo file data is required.' });
+      return;
+    }
+
+    const cleanedBase64 = dataBase64.includes(',') ? dataBase64.split(',').pop() || '' : dataBase64;
+    const buffer = Buffer.from(cleanedBase64, 'base64');
+
+    if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+      res.status(400).json({ error: 'Student passport photo must be under 3 MB.' });
+      return;
+    }
+
+    let ext = '';
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      ext = 'jpg';
+    } else if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      ext = 'png';
+    } else if (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      ext = 'webp';
+    } else {
+      res.status(400).json({ error: 'Student passport photo must be a valid JPEG, PNG, or WebP image.' });
+      return;
+    }
+
+    const targetDir = path.join(UPLOADS_ROOT, 'student_photos');
+    fs.mkdirSync(targetDir, { recursive: true });
+    const fileName = `stu_${crypto.randomUUID()}.${ext}`;
+    fs.writeFileSync(path.join(targetDir, fileName), buffer);
+    res.status(201).json({ path: `/api/uploads/student_photos/${fileName}` });
+  });
+
   router.get('/students/:id', requireAuth, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) {
@@ -612,11 +658,12 @@ export function createApiRouter(): Router {
       guardian_name,
       guardian_phone,
       admission_date,
+      passport_photo,
       status,
     } = req.body ?? {};
 
-    if (!full_name || !admission_number || !class_id || !guardian_name || !guardian_phone) {
-      res.status(400).json({ error: 'Admission number, full name, class, guardian name, and phone are required.' });
+    if (!full_name || !class_id || !guardian_name || !guardian_phone) {
+      res.status(400).json({ error: 'Full name, class, guardian name, and phone are required.' });
       return;
     }
     if (gender !== 'Male' && gender !== 'Female') {
@@ -632,14 +679,24 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const rawAdm = typeof admission_number === 'string' ? admission_number.trim() : '';
+    const finalAdmissionNumber =
+      !rawAdm || rawAdm.toUpperCase() === 'AUTO' ? generateNextAdmissionNumber(db) : rawAdm;
+
+    const safePhoto =
+      typeof passport_photo === 'string' &&
+      /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
+        ? passport_photo
+        : null;
+
     try {
       const result = db
         .prepare(
-          `INSERT INTO students (admission_number, full_name, gender, date_of_birth, class_id, guardian_name, guardian_phone, admission_date, fee_balance, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO students (admission_number, full_name, gender, date_of_birth, class_id, guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          String(admission_number).trim(),
+          finalAdmissionNumber,
           String(full_name).trim(),
           gender,
           String(date_of_birth || '2014-01-01'),
@@ -647,6 +704,7 @@ export function createApiRouter(): Router {
           String(guardian_name).trim(),
           String(guardian_phone).trim(),
           String(admission_date || new Date().toISOString().slice(0, 10)),
+          safePhoto,
           classRow.termly_tuition_fee,
           status === 'Inactive' ? 'Inactive' : 'Active'
         );
@@ -659,7 +717,7 @@ export function createApiRouter(): Router {
         action: 'CREATE_STUDENT',
         module: 'students',
         target_id: String(newId),
-        details: `Registered student ${String(full_name).trim()} (${String(admission_number).trim()}).`,
+        details: `Registered student ${String(full_name).trim()} (${finalAdmissionNumber}).`,
         ip_address: getClientIp(req),
       });
 
@@ -671,7 +729,7 @@ export function createApiRouter(): Router {
         .get(newId);
       res.status(201).json({ student: created });
     } catch {
-      res.status(409).json({ error: `Admission number "${admission_number}" is already assigned.` });
+      res.status(409).json({ error: `Admission number "${finalAdmissionNumber}" is already assigned.` });
     }
   });
 
@@ -697,6 +755,7 @@ export function createApiRouter(): Router {
       guardian_name,
       guardian_phone,
       admission_date,
+      passport_photo,
       status,
     } = req.body ?? {};
 
@@ -705,11 +764,17 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const safePhoto =
+      typeof passport_photo === 'string' &&
+      /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
+        ? passport_photo
+        : null;
+
     try {
       db.prepare(
         `UPDATE students
          SET admission_number = ?, full_name = ?, gender = ?, date_of_birth = ?, class_id = ?,
-             guardian_name = ?, guardian_phone = ?, admission_date = ?, status = ?
+             guardian_name = ?, guardian_phone = ?, admission_date = ?, passport_photo = ?, status = ?
          WHERE id = ?`
       ).run(
         String(admission_number).trim(),
@@ -720,6 +785,7 @@ export function createApiRouter(): Router {
         String(guardian_name).trim(),
         String(guardian_phone).trim(),
         String(admission_date || '2026-02-01'),
+        safePhoto,
         status === 'Inactive' ? 'Inactive' : 'Active',
         id
       );
@@ -944,9 +1010,9 @@ export function createApiRouter(): Router {
     const params: string[] = [];
 
     if (search) {
-      conditions.push('(full_name LIKE ? OR staff_id LIKE ? OR assigned_class_subjects LIKE ? OR email LIKE ?)');
+      conditions.push('(full_name LIKE ? OR staff_id LIKE ? OR assigned_class_subjects LIKE ? OR qualification LIKE ? OR email LIKE ?)');
       const term = `%${search}%`;
-      params.push(term, term, term, term);
+      params.push(term, term, term, term, term);
     }
     if (roleFilter) {
       conditions.push('role = ?');
@@ -965,8 +1031,112 @@ export function createApiRouter(): Router {
     res.json({ staff });
   });
 
+  router.post('/staff/upload', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const { kind, dataBase64 } = req.body ?? {};
+    if (kind !== 'photo' && kind !== 'pdf') {
+      res.status(400).json({ error: 'Upload kind must be photo or pdf.' });
+      return;
+    }
+    if (typeof dataBase64 !== 'string' || dataBase64.length === 0) {
+      res.status(400).json({ error: 'File data is required.' });
+      return;
+    }
+
+    const cleanedBase64 = dataBase64.includes(',') ? dataBase64.split(',').pop() || '' : dataBase64;
+    const buffer = Buffer.from(cleanedBase64, 'base64');
+
+    if (kind === 'photo') {
+      if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+        res.status(400).json({ error: 'Passport photo must be under 3 MB.' });
+        return;
+      }
+      let ext = '';
+      if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+        ext = 'jpg';
+      } else if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+        ext = 'png';
+      } else if (
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      ) {
+        ext = 'webp';
+      } else {
+        res.status(400).json({ error: 'Passport photo must be a valid JPEG, PNG, or WebP image.' });
+        return;
+      }
+
+      const targetDir = path.join(UPLOADS_ROOT, 'photos');
+      fs.mkdirSync(targetDir, { recursive: true });
+      const fileName = `photo_${crypto.randomUUID()}.${ext}`;
+      fs.writeFileSync(path.join(targetDir, fileName), buffer);
+      res.status(201).json({ path: `/api/uploads/photos/${fileName}` });
+      return;
+    }
+
+    // Qualification PDF
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Qualification PDF must be under 5 MB.' });
+      return;
+    }
+    if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      res.status(400).json({ error: 'Qualification file must be a valid PDF document.' });
+      return;
+    }
+
+    const targetDir = path.join(UPLOADS_ROOT, 'qualifications');
+    fs.mkdirSync(targetDir, { recursive: true });
+    const fileName = `qual_${crypto.randomUUID()}.pdf`;
+    fs.writeFileSync(path.join(targetDir, fileName), buffer);
+    res.status(201).json({ path: `/api/uploads/qualifications/${fileName}` });
+  });
+
+  router.get('/uploads/:folder/:filename', requireAuth, (req, res) => {
+    const folder = req.params.folder;
+    const filename = req.params.filename;
+    if (folder !== 'photos' && folder !== 'student_photos' && folder !== 'qualifications') {
+      res.status(404).json({ error: 'Not found.' });
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp|pdf)$/.test(filename)) {
+      res.status(400).json({ error: 'Invalid filename.' });
+      return;
+    }
+
+    const baseDir = path.resolve(UPLOADS_ROOT, folder);
+    const resolvedPath = path.resolve(baseDir, filename);
+    if (!resolvedPath.startsWith(baseDir + path.sep) || !fs.existsSync(resolvedPath)) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
+
+    const ext = path.extname(filename).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.pdf': 'application/pdf',
+    };
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    res.sendFile(resolvedPath);
+  });
+
   router.post('/staff', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
-    const { staff_id, full_name, role, assigned_class_subjects, phone_number, email, monthly_salary, status } = req.body ?? {};
+    const {
+      staff_id,
+      full_name,
+      role,
+      assigned_class_subjects,
+      qualification,
+      qualification_pdf,
+      passport_photo,
+      phone_number,
+      email,
+      monthly_salary,
+      status,
+    } = req.body ?? {};
     if (!staff_id || !full_name || !role || !phone_number || !email) {
       res.status(400).json({ error: 'Staff ID, full name, role, phone number, and email are required.' });
       return;
@@ -976,18 +1146,30 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const safePhoto =
+      typeof passport_photo === 'string' && /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
+        ? passport_photo
+        : null;
+    const safePdf =
+      typeof qualification_pdf === 'string' && /^\/api\/uploads\/qualifications\/[a-zA-Z0-9_-]+\.pdf$/.test(qualification_pdf)
+        ? qualification_pdf
+        : null;
+
     try {
       const salary = Math.max(0, Math.round(Number(monthly_salary) || 0));
       const result = db
         .prepare(
-          `INSERT INTO staff (staff_id, full_name, role, assigned_class_subjects, phone_number, email, monthly_salary, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO staff (staff_id, full_name, role, assigned_class_subjects, qualification, qualification_pdf, passport_photo, phone_number, email, monthly_salary, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           String(staff_id).trim(),
           String(full_name).trim(),
           role,
           String(assigned_class_subjects || '').trim(),
+          String(qualification || '').trim(),
+          safePdf,
+          safePhoto,
           String(phone_number).trim(),
           String(email).trim(),
           salary,
@@ -1021,23 +1203,47 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const { staff_id, full_name, role, assigned_class_subjects, phone_number, email, monthly_salary, status } = req.body ?? {};
+    const {
+      staff_id,
+      full_name,
+      role,
+      assigned_class_subjects,
+      qualification,
+      qualification_pdf,
+      passport_photo,
+      phone_number,
+      email,
+      monthly_salary,
+      status,
+    } = req.body ?? {};
     if (!staff_id || !full_name || !role || !phone_number || !email) {
       res.status(400).json({ error: 'Required staff fields missing.' });
       return;
     }
 
+    const safePhoto =
+      typeof passport_photo === 'string' && /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
+        ? passport_photo
+        : null;
+    const safePdf =
+      typeof qualification_pdf === 'string' && /^\/api\/uploads\/qualifications\/[a-zA-Z0-9_-]+\.pdf$/.test(qualification_pdf)
+        ? qualification_pdf
+        : null;
+
     try {
       const salary = Math.max(0, Math.round(Number(monthly_salary) || 0));
       db.prepare(
         `UPDATE staff
-         SET staff_id = ?, full_name = ?, role = ?, assigned_class_subjects = ?, phone_number = ?, email = ?, monthly_salary = ?, status = ?
+         SET staff_id = ?, full_name = ?, role = ?, assigned_class_subjects = ?, qualification = ?, qualification_pdf = ?, passport_photo = ?, phone_number = ?, email = ?, monthly_salary = ?, status = ?
          WHERE id = ?`
       ).run(
         String(staff_id).trim(),
         String(full_name).trim(),
         role,
         String(assigned_class_subjects || '').trim(),
+        String(qualification || '').trim(),
+        safePdf,
+        safePhoto,
         String(phone_number).trim(),
         String(email).trim(),
         salary,

@@ -50,3 +50,16 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   return data as T;
 }
+
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const headers = new Headers();
+  if (memoryAuthToken) {
+    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  }
+  const response = await fetch(path, { headers });
+  if (!response.ok) {
+    throw new ApiError(`Failed to load file (${response.status})`, response.status);
+  }
+  return response.blob();
+}
+
