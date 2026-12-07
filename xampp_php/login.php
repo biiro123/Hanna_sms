@@ -87,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <label>Headteacher Full Name
           <input type="text" name="full_name" required value="Mr. Ssemakula David">
         </label>
-        <label>Admin Username
+        <label>System Username
           <input type="text" name="username" required value="headteacher">
         </label>
         <label>Password (min 6 chars)

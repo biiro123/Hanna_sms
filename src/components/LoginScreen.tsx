@@ -128,7 +128,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-medium text-slate-900 mb-1" htmlFor="setup-username">
-                  Admin Username
+                  System Username
                 </label>
                 <input
                   id="setup-username"
@@ -141,7 +141,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-900 mb-1" htmlFor="setup-admin-pw">
-                  Admin Password
+                  System Password
                 </label>
                 <input
                   id="setup-admin-pw"
@@ -220,7 +220,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 type="text"
                 required
                 autoComplete="username"
-                placeholder="admin"
+                placeholder="Enter username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-md border border-slate-300 bg-[#EBF1FE] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#135332] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#135332]/20"
@@ -237,7 +237,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
-                  placeholder="••••••••"
+                  placeholder="Enter password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-[#EBF1FE] pl-3.5 pr-10 py-2.5 text-sm text-slate-900 focus:border-[#135332] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#135332]/20"

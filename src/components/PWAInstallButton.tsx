@@ -165,6 +165,26 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                   <span>Download XAMPP Bundle (.zip)</span>
                 </a>
               </div>
+
+              {/* Option 3: Download Full System User Guide PDF */}
+              <div className="rounded-xl border border-slate-200 bg-emerald-50/50 p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="font-display text-xs font-bold text-slate-900">
+                    Full System User Guide (PDF)
+                  </h4>
+                  <p className="text-[11px] text-slate-600">
+                    Step-by-step instructions for every module.
+                  </p>
+                </div>
+                <a
+                  href="/api/app/download-manual"
+                  download="HANNA_SMS_Full_System_Manual.pdf"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#16803C] hover:bg-emerald-800 px-3 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PDF Guide</span>
+                </a>
+              </div>
             </div>
           </div>
         </div>

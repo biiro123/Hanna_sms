@@ -16,12 +16,30 @@ import {
 import {
   generateNextAdmissionNumber,
   getDb,
+  getKampalaDateAndTime,
   recalculateClassBalances,
   recalculateStudentBalance,
   recordActivityLog,
 } from './db.ts';
-import { calculatePleResults } from '../src/shared/grading.ts';
-import type { AuthUser, UserRole } from '../src/shared/types.ts';
+import {
+  calculatePleResults,
+  defaultTeacherRemark,
+  isUpperPrimaryEligible,
+  scoreToPleGrade,
+} from '../src/shared/grading.ts';
+import { buildSystemManualPdfBytes } from '../src/shared/systemManualPdf.ts';
+import type {
+  AuthUser,
+  ReportCardSubjectRow,
+  StaffPayment,
+  StaffPaymentDemandSummary,
+  Student,
+  StudentAttendanceRecord,
+  StudentReportCard,
+  StudentReportCardResponse,
+  TeacherAttendanceRecord,
+  UserRole,
+} from '../src/shared/types.ts';
 
 export function createApiRouter(): Router {
   const router = Router();
@@ -1805,7 +1823,11 @@ export function createApiRouter(): Router {
     res.status(201).json({ mark: saved });
   });
 
-  router.put('/academics/:id', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.put('/academics/:id', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res, next) => {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      next();
+      return;
+    }
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM academic_marks WHERE id = ?').get(id) as
       | { id: number; student_id: number; term_year: string; exam_name: string }
@@ -1883,7 +1905,11 @@ export function createApiRouter(): Router {
     res.json({ mark: updated });
   });
 
-  router.delete('/academics/:id', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.delete('/academics/:id', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res, next) => {
+    if (!/^\d+$/.test(String(req.params.id))) {
+      next();
+      return;
+    }
     const id = Number(req.params.id);
     const existing = db
       .prepare(
@@ -2629,6 +2655,1087 @@ export function createApiRouter(): Router {
       db.exec('ROLLBACK');
       res.status(500).json({ error: 'Failed to promote students.' });
     }
+  });
+
+  // ---------------- END-OF-TERM REPORT CARDS (MID 40% + EOT 60%) ----------------
+
+  const buildReportCardResponse = (studentId: number, termYear: string, role: UserRole): StudentReportCardResponse | null => {
+    const studentRow = db
+      .prepare(
+        `SELECT s.id, s.admission_number, s.full_name, s.gender, s.date_of_birth,
+                s.class_id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                s.guardian_name, s.guardian_phone, s.admission_date, s.passport_photo,
+                s.fee_balance, s.status,
+                c.termly_tuition_fee AS termly_fee,
+                COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid,
+                st.full_name AS class_teacher_name,
+                (SELECT COUNT(*) FROM students s2 WHERE s2.class_id = s.class_id AND s2.status = 'Active') AS class_size
+         FROM students s
+         JOIN classes c ON c.id = s.class_id
+         LEFT JOIN staff st ON st.id = c.class_teacher_id
+         WHERE s.id = ?`
+      )
+      .get(studentId) as
+      | (Student & { class_teacher_name: string | null; class_size: number })
+      | undefined;
+
+    if (!studentRow) return null;
+
+    const student: Student = {
+      id: studentRow.id,
+      admission_number: studentRow.admission_number,
+      full_name: studentRow.full_name,
+      gender: studentRow.gender,
+      date_of_birth: studentRow.date_of_birth,
+      class_id: studentRow.class_id,
+      class_label: studentRow.class_label,
+      guardian_name: studentRow.guardian_name,
+      guardian_phone: studentRow.guardian_phone,
+      admission_date: studentRow.admission_date,
+      passport_photo: studentRow.passport_photo,
+      fee_balance: role === 'teacher' ? 0 : studentRow.fee_balance,
+      total_paid: role === 'teacher' ? 0 : studentRow.total_paid,
+      termly_fee: role === 'teacher' ? 0 : studentRow.termly_fee,
+      status: studentRow.status,
+    };
+
+    const eligible = isUpperPrimaryEligible(student.class_label);
+    const savedCard = db
+      .prepare('SELECT * FROM report_cards WHERE student_id = ? AND term_year = ?')
+      .get(studentId, termYear) as StudentReportCard | undefined;
+
+    let subjects: ReportCardSubjectRow[] = [];
+    if (savedCard) {
+      const savedSubs = db
+        .prepare('SELECT * FROM report_card_subjects WHERE report_card_id = ? ORDER BY sort_order ASC, id ASC')
+        .all(savedCard.id) as unknown as ReportCardSubjectRow[];
+      subjects = savedSubs.map((sub) => {
+        const mid = Math.max(0, Math.min(40, Math.round(Number(sub.mid_term_score) || 0)));
+        const eot = Math.max(0, Math.min(60, Math.round(Number(sub.end_term_score) || 0)));
+        const total = Math.max(0, Math.min(100, mid + eot));
+        return {
+          ...sub,
+          mid_term_score: mid,
+          end_term_score: eot,
+          total_score: total,
+          grade: eligible ? scoreToPleGrade(total).code : '',
+        };
+      });
+    } else {
+      const latestExam = db
+        .prepare(
+          `SELECT english_score, math_score, science_score, sst_score
+           FROM academic_marks
+           WHERE student_id = ? AND term_year = ?
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 1`
+        )
+        .get(studentId, termYear) as
+        | { english_score: number; math_score: number; science_score: number; sst_score: number }
+        | undefined;
+
+      const activeSubjects = db
+        .prepare("SELECT code, name, is_ple_core FROM subjects WHERE status = 'Active' ORDER BY is_ple_core DESC, id ASC")
+        .all() as Array<{ code: string; name: string; is_ple_core: number }>;
+
+      const scoreByCode: Record<string, number> = latestExam
+        ? {
+            ENG: latestExam.english_score,
+            MTC: latestExam.math_score,
+            SCI: latestExam.science_score,
+            SST: latestExam.sst_score,
+          }
+        : {};
+
+      const baseRows =
+        activeSubjects.length > 0
+          ? activeSubjects
+          : [
+              { code: 'ENG', name: 'English Language', is_ple_core: 1 },
+              { code: 'MTC', name: 'Mathematics', is_ple_core: 1 },
+              { code: 'SCI', name: 'Integrated Science', is_ple_core: 1 },
+              { code: 'SST', name: 'Social Studies', is_ple_core: 1 },
+              { code: 'IRE', name: 'Islamic Religious Education', is_ple_core: 0 },
+            ];
+
+      subjects = baseRows.map((sub, idx) => {
+        const rawTotal = scoreByCode[sub.code] ?? 0;
+        const total = Math.max(0, Math.min(100, Math.round(rawTotal)));
+        const mid = Math.min(40, Math.round(total * 0.4));
+        const eot = Math.max(0, Math.min(60, total - mid));
+        return {
+          subject_code: sub.code,
+          subject_name: sub.name,
+          is_ple_core: sub.is_ple_core ? 1 : 0,
+          mid_term_score: mid,
+          end_term_score: eot,
+          total_score: mid + eot,
+          grade: eligible && (mid + eot > 0 || latestExam) ? scoreToPleGrade(mid + eot).code : '',
+          teacher_remark: total > 0 ? defaultTeacherRemark(total) : 'Enter marks',
+          teacher_initials: '',
+          sort_order: idx + 1,
+        };
+      });
+    }
+
+    const totalMarks = subjects.reduce((sum, s) => sum + s.total_score, 0);
+    const maxMarks = subjects.length * 100;
+    const averageScore = subjects.length > 0 ? Math.round((totalMarks / subjects.length) * 10) / 10 : 0;
+
+    let aggregateScore: number | null = null;
+    let division: string | null = null;
+    if (eligible) {
+      const findCore = (code: string, fallbackName: RegExp) =>
+        subjects.find((s) => s.subject_code.toUpperCase() === code || fallbackName.test(s.subject_name))?.total_score ?? 0;
+      const ple = calculatePleResults(
+        findCore('ENG', /english/i),
+        findCore('MTC', /math/i),
+        findCore('SCI', /science/i),
+        findCore('SST', /social/i)
+      );
+      aggregateScore = ple.aggregate_score;
+      division = ple.division;
+    }
+
+    const reportCard: StudentReportCard = savedCard ?? {
+      id: 0,
+      student_id: studentId,
+      term_year: termYear,
+      class_teacher_comment: 'Steady progress this term. Keep revising daily.',
+      class_teacher_name: studentRow.class_teacher_name || 'Class Teacher',
+      headteacher_comment: eligible
+        ? 'Focused candidate. Continue working closely with teachers toward UNEB PLE.'
+        : 'Promising term performance. Prepare well for next term.',
+      headteacher_name: 'Mr. Ssemakula David',
+      next_term_begins: '2026-09-07',
+      class_position: `— / ${studentRow.class_size || 1}`,
+      conduct: 'Good',
+      updated_by: 'System',
+      updated_at: new Date().toISOString(),
+    };
+
+    return {
+      student,
+      class_teacher_name: studentRow.class_teacher_name ?? null,
+      class_size: studentRow.class_size || 0,
+      eligible_for_ple_grading: eligible,
+      report_card: reportCard,
+      subjects,
+      summary: {
+        total_marks: totalMarks,
+        max_marks: maxMarks,
+        average_score: averageScore,
+        aggregate_score: aggregateScore,
+        division,
+      },
+    };
+  };
+
+  router.get('/academics/report-card', requireAuth, (req: AuthenticatedRequest, res) => {
+    const studentId = Number(req.query.student_id);
+    const termYear = typeof req.query.term_year === 'string' && req.query.term_year.trim()
+      ? req.query.term_year.trim()
+      : 'Term 2 2026';
+
+    if (!Number.isInteger(studentId) || studentId <= 0) {
+      res.status(400).json({ error: 'Valid student_id is required.' });
+      return;
+    }
+
+    const payload = buildReportCardResponse(studentId, termYear, req.authUser!.role);
+    if (!payload) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    res.json(payload);
+  });
+
+  router.put('/academics/report-card', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+    const {
+      student_id,
+      term_year,
+      class_teacher_comment,
+      class_teacher_name,
+      headteacher_comment,
+      headteacher_name,
+      next_term_begins,
+      class_position,
+      conduct,
+      subjects,
+    } = req.body ?? {};
+
+    const studentId = Number(student_id);
+    const cleanTerm = typeof term_year === 'string' && term_year.trim() ? term_year.trim() : 'Term 2 2026';
+    if (!Number.isInteger(studentId) || studentId <= 0) {
+      res.status(400).json({ error: 'Valid student_id is required.' });
+      return;
+    }
+    if (!Array.isArray(subjects) || subjects.length === 0) {
+      res.status(400).json({ error: 'At least one subject row is required.' });
+      return;
+    }
+
+    const studentRow = db
+      .prepare(
+        `SELECT s.id, s.full_name, TRIM(c.class_name || ' ' || c.stream) AS class_label
+         FROM students s JOIN classes c ON c.id = s.class_id
+         WHERE s.id = ?`
+      )
+      .get(studentId) as { id: number; full_name: string; class_label: string } | undefined;
+
+    if (!studentRow) {
+      res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+
+    const eligible = isUpperPrimaryEligible(studentRow.class_label);
+
+    db.exec('BEGIN');
+    try {
+      db.prepare(
+        `INSERT INTO report_cards (
+           student_id, term_year, class_teacher_comment, class_teacher_name,
+           headteacher_comment, headteacher_name, next_term_begins, class_position, conduct, updated_by, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(student_id, term_year) DO UPDATE SET
+           class_teacher_comment = excluded.class_teacher_comment,
+           class_teacher_name = excluded.class_teacher_name,
+           headteacher_comment = excluded.headteacher_comment,
+           headteacher_name = excluded.headteacher_name,
+           next_term_begins = excluded.next_term_begins,
+           class_position = excluded.class_position,
+           conduct = excluded.conduct,
+           updated_by = excluded.updated_by,
+           updated_at = datetime('now')`
+      ).run(
+        studentId,
+        cleanTerm,
+        typeof class_teacher_comment === 'string' ? class_teacher_comment.trim() : '',
+        typeof class_teacher_name === 'string' ? class_teacher_name.trim() : 'Class Teacher',
+        typeof headteacher_comment === 'string' ? headteacher_comment.trim() : '',
+        typeof headteacher_name === 'string' ? headteacher_name.trim() : 'Mr. Ssemakula David',
+        typeof next_term_begins === 'string' ? next_term_begins.trim() : '',
+        typeof class_position === 'string' ? class_position.trim() : '',
+        typeof conduct === 'string' ? conduct.trim() : 'Good',
+        req.authUser!.username
+      );
+
+      const cardRow = db
+        .prepare('SELECT id FROM report_cards WHERE student_id = ? AND term_year = ?')
+        .get(studentId, cleanTerm) as { id: number };
+
+      db.prepare('DELETE FROM report_card_subjects WHERE report_card_id = ?').run(cardRow.id);
+
+      const insertSub = db.prepare(
+        `INSERT INTO report_card_subjects (
+           report_card_id, subject_code, subject_name, is_ple_core,
+           mid_term_score, end_term_score, total_score, grade, teacher_remark, teacher_initials, sort_order
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      subjects.forEach((rawSub: Record<string, unknown>, idx: number) => {
+        const subName = typeof rawSub.subject_name === 'string' ? rawSub.subject_name.trim() : `Subject ${idx + 1}`;
+        const subCode = typeof rawSub.subject_code === 'string' && rawSub.subject_code.trim()
+          ? rawSub.subject_code.trim().toUpperCase().slice(0, 10)
+          : subName.slice(0, 3).toUpperCase();
+        const mid = Math.max(0, Math.min(40, Math.round(Number(rawSub.mid_term_score) || 0)));
+        const eot = Math.max(0, Math.min(60, Math.round(Number(rawSub.end_term_score) || 0)));
+        const total = Math.max(0, Math.min(100, mid + eot));
+        const isCore = rawSub.is_ple_core ? 1 : 0;
+        const grade = eligible ? scoreToPleGrade(total).code : '';
+        const remark =
+          typeof rawSub.teacher_remark === 'string' && rawSub.teacher_remark.trim()
+            ? rawSub.teacher_remark.trim()
+            : defaultTeacherRemark(total);
+        const initials = typeof rawSub.teacher_initials === 'string' ? rawSub.teacher_initials.trim().slice(0, 8) : '';
+
+        insertSub.run(cardRow.id, subCode, subName, isCore, mid, eot, total, grade, remark, initials, idx + 1);
+      });
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'SAVE_REPORT_CARD',
+        module: 'academics',
+        target_id: `${studentId}-${cleanTerm}`,
+        details: `Saved End-of-Term report card (40%/60%) for ${studentRow.full_name} (${studentRow.class_label}, ${cleanTerm}).`,
+        ip_address: getClientIp(req),
+      });
+
+      db.exec('COMMIT');
+
+      const updated = buildReportCardResponse(studentId, cleanTerm, req.authUser!.role);
+      res.json(updated);
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to save report card.' });
+    }
+  });
+
+  // ---------------- STAFF PAYMENTS & DEMAND REPORT ----------------
+
+  const generateNextStaffVoucher = (): string => {
+    const year = new Date().getFullYear();
+    const prefix = `SPV-${year}-`;
+    const rows = db
+      .prepare('SELECT voucher_number FROM staff_payments WHERE voucher_number LIKE ?')
+      .all(`${prefix}%`) as Array<{ voucher_number: string }>;
+    let maxNum = 0;
+    for (const r of rows) {
+      const n = Number.parseInt(r.voucher_number.slice(prefix.length), 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+    return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
+  };
+
+  router.get('/staff-payments', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    const staffId = req.query.staff_id ? Number(req.query.staff_id) : 0;
+
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (search) {
+      conditions.push('(LOWER(sp.voucher_number) LIKE ? OR LOWER(st.full_name) LIKE ? OR LOWER(st.staff_id) LIKE ?)');
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+    }
+    if (month && month !== 'ALL') {
+      conditions.push('sp.payment_month = ?');
+      params.push(month);
+    }
+    if (Number.isInteger(staffId) && staffId > 0) {
+      conditions.push('sp.staff_id = ?');
+      params.push(staffId);
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const payments = db
+      .prepare(
+        `SELECT sp.*, st.staff_id AS staff_code, st.full_name AS staff_name, st.role AS staff_role,
+                COALESCE(st.monthly_salary, 0) AS monthly_salary
+         FROM staff_payments sp
+         JOIN staff st ON st.id = sp.staff_id
+         ${where}
+         ORDER BY sp.payment_date DESC, sp.id DESC`
+      )
+      .all(...params) as unknown as StaffPayment[];
+
+    const totalDemanded = payments.reduce((sum, p) => sum + Number(p.demanded_amount || 0), 0);
+    const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
+    const totalBalance = payments.reduce((sum, p) => sum + Number(p.balance_demanded || 0), 0);
+
+    res.json({
+      payments,
+      next_voucher_number: generateNextStaffVoucher(),
+      summary: {
+        total_demanded: totalDemanded,
+        total_paid: totalPaid,
+        total_balance: totalBalance,
+      },
+    });
+  });
+
+  router.get('/staff-payments/demand-report', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+    const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const roleFilter = typeof req.query.role === 'string' ? req.query.role.trim() : '';
+
+    const conditions: string[] = ["st.status = 'Active'"];
+    const params: Array<string | number> = [];
+
+    if (search) {
+      conditions.push('(LOWER(st.full_name) LIKE ? OR LOWER(st.staff_id) LIKE ?)');
+      params.push(`%${search}%`, `%${search}%`);
+    }
+    if (roleFilter && roleFilter !== 'ALL') {
+      conditions.push('st.role = ?');
+      params.push(roleFilter);
+    }
+
+    const staffList = db
+      .prepare(
+        `SELECT st.id, st.staff_id, st.full_name, st.role, st.phone_number, COALESCE(st.monthly_salary, 0) AS monthly_salary
+         FROM staff st
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY st.id ASC`
+      )
+      .all(...params) as Array<{
+      id: number;
+      staff_id: string;
+      full_name: string;
+      role: string;
+      phone_number: string;
+      monthly_salary: number;
+    }>;
+
+    const paymentQuery =
+      month && month !== 'ALL'
+        ? db
+            .prepare(
+              `SELECT staff_id,
+                      MAX(demanded_amount) AS max_demanded,
+                      COALESCE(SUM(amount_paid), 0) AS total_paid
+               FROM staff_payments
+               WHERE payment_month = ?
+               GROUP BY staff_id`
+            )
+            .all(month)
+        : db
+            .prepare(
+              `SELECT staff_id,
+                      COALESCE(SUM(demanded_amount), 0) AS max_demanded,
+                      COALESCE(SUM(amount_paid), 0) AS total_paid
+               FROM staff_payments
+               GROUP BY staff_id`
+            )
+            .all();
+
+    const payMap = new Map<number, { max_demanded: number; total_paid: number }>();
+    for (const r of paymentQuery as Array<{ staff_id: number; max_demanded: number; total_paid: number }>) {
+      payMap.set(r.staff_id, {
+        max_demanded: Number(r.max_demanded || 0),
+        total_paid: Number(r.total_paid || 0),
+      });
+    }
+
+    const rows: StaffPaymentDemandSummary[] = staffList.map((st) => {
+      const rec = payMap.get(st.id);
+      const baseSalary = Number(st.monthly_salary || 0);
+      const totalDemanded =
+        month && month !== 'ALL'
+          ? rec && rec.max_demanded > 0
+            ? rec.max_demanded
+            : baseSalary
+          : rec && rec.max_demanded > 0
+            ? rec.max_demanded
+            : baseSalary;
+      const totalPaid = rec ? rec.total_paid : 0;
+      const balanceDemanded = Math.max(0, totalDemanded - totalPaid);
+      const status: StaffPaymentDemandSummary['status'] =
+        balanceDemanded <= 0 && totalDemanded > 0
+          ? 'Cleared'
+          : totalPaid > 0
+            ? 'Partial'
+            : 'Unpaid';
+
+      return {
+        staff_id: st.id,
+        staff_code: st.staff_id,
+        full_name: st.full_name,
+        role: st.role,
+        phone_number: st.phone_number,
+        monthly_salary: baseSalary,
+        total_demanded: totalDemanded,
+        total_paid: totalPaid,
+        balance_demanded: balanceDemanded,
+        status,
+      };
+    });
+
+    res.json({
+      rows,
+      summary: {
+        staff_count: rows.length,
+        total_demanded: rows.reduce((s, r) => s + r.total_demanded, 0),
+        total_paid: rows.reduce((s, r) => s + r.total_paid, 0),
+        total_balance: rows.reduce((s, r) => s + r.balance_demanded, 0),
+      },
+    });
+  });
+
+  router.post('/staff-payments', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const {
+      voucher_number,
+      staff_id,
+      payment_month,
+      demanded_amount,
+      amount_paid,
+      payment_method,
+      payment_date,
+      notes,
+    } = req.body ?? {};
+
+    const stfId = Number(staff_id);
+    const demanded = Math.round(Number(demanded_amount));
+    const paid = Math.round(Number(amount_paid));
+    const cleanMonth = typeof payment_month === 'string' && payment_month.trim() ? payment_month.trim() : 'June 2026';
+    const cleanDate =
+      typeof payment_date === 'string' && payment_date.trim() ? payment_date.trim() : getKampalaDateAndTime().date;
+    const validMethods = ['Cash', 'Mobile Money', 'Bank Transfer'];
+    const method = validMethods.includes(String(payment_method)) ? String(payment_method) : 'Cash';
+
+    if (!Number.isInteger(stfId) || stfId <= 0) {
+      res.status(400).json({ error: 'Please select a staff member.' });
+      return;
+    }
+    if (!Number.isFinite(demanded) || demanded < 0 || !Number.isFinite(paid) || paid <= 0) {
+      res.status(400).json({ error: 'Enter valid UGX amounts for demanded and paid amounts.' });
+      return;
+    }
+
+    const staffMember = db
+      .prepare('SELECT id, staff_id, full_name, role, COALESCE(monthly_salary, 0) AS monthly_salary FROM staff WHERE id = ?')
+      .get(stfId) as { id: number; staff_id: string; full_name: string; role: string; monthly_salary: number } | undefined;
+
+    if (!staffMember) {
+      res.status(404).json({ error: 'Staff member not found.' });
+      return;
+    }
+
+    const voucher =
+      typeof voucher_number === 'string' && voucher_number.trim()
+        ? voucher_number.trim().toUpperCase()
+        : generateNextStaffVoucher();
+
+    // Calculate cumulative paid for this staff member in this month to show true remaining balance
+    const prevPaidRow = db
+      .prepare('SELECT COALESCE(SUM(amount_paid), 0) AS prev_paid FROM staff_payments WHERE staff_id = ? AND payment_month = ?')
+      .get(stfId, cleanMonth) as { prev_paid: number };
+    const balanceDemanded = Math.max(0, demanded - (Number(prevPaidRow.prev_paid || 0) + paid));
+
+    try {
+      const insertRes = db
+        .prepare(
+          `INSERT INTO staff_payments (
+             voucher_number, staff_id, payment_month, demanded_amount, amount_paid, balance_demanded,
+             payment_method, payment_date, paid_by, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          voucher,
+          stfId,
+          cleanMonth,
+          demanded,
+          paid,
+          balanceDemanded,
+          method,
+          cleanDate,
+          req.authUser!.full_name,
+          typeof notes === 'string' ? notes.trim() : ''
+        );
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'CREATE_STAFF_PAYMENT',
+        module: 'staff_payments',
+        target_id: voucher,
+        details: `Paid UGX ${paid.toLocaleString('en-UG')} to ${staffMember.full_name} (${cleanMonth}, voucher ${voucher}).`,
+        ip_address: getClientIp(req),
+      });
+
+      const created = db
+        .prepare(
+          `SELECT sp.*, st.staff_id AS staff_code, st.full_name AS staff_name, st.role AS staff_role,
+                  COALESCE(st.monthly_salary, 0) AS monthly_salary
+           FROM staff_payments sp
+           JOIN staff st ON st.id = sp.staff_id
+           WHERE sp.id = ?`
+        )
+        .get(Number(insertRes.lastInsertRowid)) as unknown as StaffPayment;
+
+      res.status(201).json({ payment: created });
+    } catch {
+      res.status(409).json({ error: 'Duplicate voucher number. Please regenerate voucher number.' });
+    }
+  });
+
+  router.put('/staff-payments/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid payment ID.' });
+      return;
+    }
+
+    const existing = db.prepare('SELECT * FROM staff_payments WHERE id = ?').get(id) as StaffPayment | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Staff payment voucher not found.' });
+      return;
+    }
+
+    const { payment_month, demanded_amount, amount_paid, payment_method, payment_date, notes } = req.body ?? {};
+    const demanded = Math.round(Number(demanded_amount ?? existing.demanded_amount));
+    const paid = Math.round(Number(amount_paid ?? existing.amount_paid));
+    if (!Number.isFinite(demanded) || demanded < 0 || !Number.isFinite(paid) || paid <= 0) {
+      res.status(400).json({ error: 'Valid positive amounts are required.' });
+      return;
+    }
+    const validMethods = ['Cash', 'Mobile Money', 'Bank Transfer'];
+    const method = validMethods.includes(String(payment_method)) ? String(payment_method) : existing.payment_method;
+    const cleanMonth =
+      typeof payment_month === 'string' && payment_month.trim() ? payment_month.trim() : existing.payment_month;
+    const cleanDate =
+      typeof payment_date === 'string' && payment_date.trim() ? payment_date.trim() : existing.payment_date;
+    const balance = Math.max(0, demanded - paid);
+
+    db.prepare(
+      `UPDATE staff_payments
+       SET payment_month = ?, demanded_amount = ?, amount_paid = ?, balance_demanded = ?,
+           payment_method = ?, payment_date = ?, notes = ?
+       WHERE id = ?`
+    ).run(
+      cleanMonth,
+      demanded,
+      paid,
+      balance,
+      method,
+      cleanDate,
+      typeof notes === 'string' ? notes.trim() : existing.notes,
+      id
+    );
+
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'UPDATE_STAFF_PAYMENT',
+      module: 'staff_payments',
+      target_id: existing.voucher_number,
+      details: `Updated staff payment voucher ${existing.voucher_number} to UGX ${paid.toLocaleString('en-UG')}.`,
+      ip_address: getClientIp(req),
+    });
+
+    const updated = db
+      .prepare(
+        `SELECT sp.*, st.staff_id AS staff_code, st.full_name AS staff_name, st.role AS staff_role,
+                COALESCE(st.monthly_salary, 0) AS monthly_salary
+         FROM staff_payments sp
+         JOIN staff st ON st.id = sp.staff_id
+         WHERE sp.id = ?`
+      )
+      .get(id) as unknown as StaffPayment;
+    res.json({ payment: updated });
+  });
+
+  router.delete('/staff-payments/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT voucher_number FROM staff_payments WHERE id = ?').get(id) as
+      | { voucher_number: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Staff payment voucher not found.' });
+      return;
+    }
+    db.prepare('DELETE FROM staff_payments WHERE id = ?').run(id);
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'DELETE_STAFF_PAYMENT',
+      module: 'staff_payments',
+      target_id: existing.voucher_number,
+      details: `Deleted staff payment voucher ${existing.voucher_number}.`,
+      ip_address: getClientIp(req),
+    });
+    res.json({ ok: true });
+  });
+
+  // ---------------- ATTENDANCE MODULE (TEACHERS AUTO TIME & STUDENTS CLASS ROLL CALL) ----------------
+
+  router.get('/attendance/teachers', requireAuth, (req, res) => {
+    const serverNow = getKampalaDateAndTime();
+    const targetDate =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date.trim())
+        ? req.query.date.trim()
+        : serverNow.date;
+
+    const staffList = db
+      .prepare(
+        `SELECT st.id AS staff_id, st.staff_id AS staff_code, st.full_name, st.role, st.assigned_class_subjects,
+                ta.id AS attendance_id, ta.arrival_time, ta.departure_time, ta.status AS raw_status, ta.notes, ta.recorded_by
+         FROM staff st
+         LEFT JOIN teacher_attendance ta ON ta.staff_id = st.id AND ta.attendance_date = ?
+         WHERE st.status = 'Active'
+         ORDER BY CASE WHEN st.role = 'Teacher' THEN 0 ELSE 1 END, st.id ASC`
+      )
+      .all(targetDate) as Array<{
+      staff_id: number;
+      staff_code: string;
+      full_name: string;
+      role: string;
+      assigned_class_subjects: string;
+      attendance_id: number | null;
+      arrival_time: string | null;
+      departure_time: string | null;
+      raw_status: 'Present' | 'Late' | 'Half Day' | 'Absent' | null;
+      notes: string | null;
+      recorded_by: string | null;
+    }>;
+
+    const records: TeacherAttendanceRecord[] = staffList.map((row) => ({
+      id: row.attendance_id ?? null,
+      staff_id: row.staff_id,
+      staff_code: row.staff_code,
+      full_name: row.full_name,
+      role: row.role,
+      assigned_class_subjects: row.assigned_class_subjects,
+      attendance_date: targetDate,
+      arrival_time: row.arrival_time ?? null,
+      departure_time: row.departure_time ?? null,
+      status: row.raw_status ?? 'Not Signed In',
+      notes: row.notes ?? '',
+      recorded_by: row.recorded_by ?? '',
+    }));
+
+    const signedIn = records.filter((r) => Boolean(r.arrival_time)).length;
+    const lateCount = records.filter((r) => r.status === 'Late').length;
+    const signedOut = records.filter((r) => Boolean(r.departure_time)).length;
+    const absentCount = records.filter((r) => r.status === 'Absent').length;
+
+    res.json({
+      records,
+      server_date: serverNow.date,
+      server_time: serverNow.time,
+      selected_date: targetDate,
+      summary: {
+        total_staff: records.length,
+        signed_in: signedIn,
+        late: lateCount,
+        signed_out: signedOut,
+        absent: absentCount,
+      },
+    });
+  });
+
+  router.post(
+    '/attendance/teachers/arrival',
+    requireAuth,
+    requireRole(['admin', 'teacher', 'bursar']),
+    (req: AuthenticatedRequest, res) => {
+      const staffId = Number(req.body?.staff_id);
+      if (!Number.isInteger(staffId) || staffId <= 0) {
+        res.status(400).json({ error: 'Valid staff_id is required.' });
+        return;
+      }
+
+      const staffRow = db.prepare('SELECT id, staff_id, full_name FROM staff WHERE id = ?').get(staffId) as
+        | { id: number; staff_id: string; full_name: string }
+        | undefined;
+      if (!staffRow) {
+        res.status(404).json({ error: 'Staff record not found.' });
+        return;
+      }
+
+      const { date: serverDate, time: serverTime } = getKampalaDateAndTime();
+      const targetDate =
+        typeof req.body?.attendance_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.attendance_date.trim())
+          ? req.body.attendance_date.trim()
+          : serverDate;
+
+      const existing = db
+        .prepare('SELECT id, arrival_time FROM teacher_attendance WHERE staff_id = ? AND attendance_date = ?')
+        .get(staffId, targetDate) as { id: number; arrival_time: string | null } | undefined;
+
+      if (existing?.arrival_time) {
+        res.status(409).json({
+          error: `${staffRow.full_name} already signed in at ${existing.arrival_time}.`,
+        });
+        return;
+      }
+
+      const status: 'Present' | 'Late' = serverTime > '08:00:00' ? 'Late' : 'Present';
+      const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+
+      db.prepare(
+        `INSERT INTO teacher_attendance (staff_id, attendance_date, arrival_time, status, notes, recorded_by)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(staff_id, attendance_date) DO UPDATE SET
+           arrival_time = excluded.arrival_time,
+           status = excluded.status,
+           notes = CASE WHEN excluded.notes <> '' THEN excluded.notes ELSE teacher_attendance.notes END,
+           recorded_by = excluded.recorded_by`
+      ).run(staffId, targetDate, serverTime, status, notes, req.authUser!.full_name);
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'TEACHER_ARRIVAL',
+        module: 'attendance',
+        target_id: staffRow.staff_id,
+        details: `${staffRow.full_name} clocked in automatically at ${serverTime} (${status}) on ${targetDate}.`,
+        ip_address: getClientIp(req),
+      });
+
+      res.json({ ok: true, arrival_time: serverTime, status, attendance_date: targetDate });
+    }
+  );
+
+  router.post(
+    '/attendance/teachers/departure',
+    requireAuth,
+    requireRole(['admin', 'teacher', 'bursar']),
+    (req: AuthenticatedRequest, res) => {
+      const staffId = Number(req.body?.staff_id);
+      if (!Number.isInteger(staffId) || staffId <= 0) {
+        res.status(400).json({ error: 'Valid staff_id is required.' });
+        return;
+      }
+
+      const staffRow = db.prepare('SELECT id, staff_id, full_name FROM staff WHERE id = ?').get(staffId) as
+        | { id: number; staff_id: string; full_name: string }
+        | undefined;
+      if (!staffRow) {
+        res.status(404).json({ error: 'Staff record not found.' });
+        return;
+      }
+
+      const { date: serverDate, time: serverTime } = getKampalaDateAndTime();
+      const targetDate =
+        typeof req.body?.attendance_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.attendance_date.trim())
+          ? req.body.attendance_date.trim()
+          : serverDate;
+
+      const existing = db
+        .prepare('SELECT id, arrival_time, departure_time FROM teacher_attendance WHERE staff_id = ? AND attendance_date = ?')
+        .get(staffId, targetDate) as { id: number; arrival_time: string | null; departure_time: string | null } | undefined;
+
+      if (!existing || !existing.arrival_time) {
+        res.status(400).json({ error: `${staffRow.full_name} must record Arrival Time before Departure Time.` });
+        return;
+      }
+      if (existing.departure_time) {
+        res.status(409).json({
+          error: `${staffRow.full_name} already signed out at ${existing.departure_time}.`,
+        });
+        return;
+      }
+
+      db.prepare('UPDATE teacher_attendance SET departure_time = ?, recorded_by = ? WHERE id = ?').run(
+        serverTime,
+        req.authUser!.full_name,
+        existing.id
+      );
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'TEACHER_DEPARTURE',
+        module: 'attendance',
+        target_id: staffRow.staff_id,
+        details: `${staffRow.full_name} clocked out automatically at ${serverTime} on ${targetDate}.`,
+        ip_address: getClientIp(req),
+      });
+
+      res.json({ ok: true, departure_time: serverTime, attendance_date: targetDate });
+    }
+  );
+
+  router.post('/attendance/teachers/absent', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const staffId = Number(req.body?.staff_id);
+    const { date: serverDate } = getKampalaDateAndTime();
+    const targetDate =
+      typeof req.body?.attendance_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.attendance_date.trim())
+        ? req.body.attendance_date.trim()
+        : serverDate;
+
+    const staffRow = db.prepare('SELECT id, staff_id, full_name FROM staff WHERE id = ?').get(staffId) as
+      | { id: number; staff_id: string; full_name: string }
+      | undefined;
+    if (!staffRow) {
+      res.status(404).json({ error: 'Staff record not found.' });
+      return;
+    }
+
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : 'Marked absent by Administration';
+
+    db.prepare(
+      `INSERT INTO teacher_attendance (staff_id, attendance_date, arrival_time, departure_time, status, notes, recorded_by)
+       VALUES (?, ?, NULL, NULL, 'Absent', ?, ?)
+       ON CONFLICT(staff_id, attendance_date) DO UPDATE SET
+         arrival_time = NULL,
+         departure_time = NULL,
+         status = 'Absent',
+         notes = excluded.notes,
+         recorded_by = excluded.recorded_by`
+    ).run(staffId, targetDate, notes, req.authUser!.full_name);
+
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'TEACHER_ABSENT',
+      module: 'attendance',
+      target_id: staffRow.staff_id,
+      details: `Marked ${staffRow.full_name} Absent on ${targetDate}.`,
+      ip_address: getClientIp(req),
+    });
+
+    res.json({ ok: true });
+  });
+
+  router.get('/attendance/students', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+    const classId = Number(req.query.class_id);
+    const serverNow = getKampalaDateAndTime();
+    const targetDate =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date.trim())
+        ? req.query.date.trim()
+        : serverNow.date;
+
+    const targetClass = Number.isInteger(classId) && classId > 0
+      ? (db
+          .prepare(
+            `SELECT c.id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                    COALESCE(st.full_name, 'Not Assigned') AS class_teacher_name
+             FROM classes c
+             LEFT JOIN staff st ON st.id = c.class_teacher_id
+             WHERE c.id = ?`
+          )
+          .get(classId) as { id: number; class_label: string; class_teacher_name: string } | undefined)
+      : (db
+          .prepare(
+            `SELECT c.id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                    COALESCE(st.full_name, 'Not Assigned') AS class_teacher_name
+             FROM classes c
+             LEFT JOIN staff st ON st.id = c.class_teacher_id
+             ORDER BY c.id DESC
+             LIMIT 1`
+          )
+          .get() as { id: number; class_label: string; class_teacher_name: string } | undefined);
+
+    if (!targetClass) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+
+    const students = db
+      .prepare(
+        `SELECT s.id AS student_id, s.admission_number, s.full_name, s.gender, s.class_id,
+                TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                sa.id AS attendance_id, sa.status AS raw_status, sa.marked_at, sa.marked_by, sa.remarks
+         FROM students s
+         JOIN classes c ON c.id = s.class_id
+         LEFT JOIN student_attendance sa ON sa.student_id = s.id AND sa.attendance_date = ?
+         WHERE s.class_id = ? AND s.status = 'Active'
+         ORDER BY s.full_name ASC`
+      )
+      .all(targetDate, targetClass.id) as Array<{
+      student_id: number;
+      admission_number: string;
+      full_name: string;
+      gender: 'Male' | 'Female';
+      class_id: number;
+      class_label: string;
+      attendance_id: number | null;
+      raw_status: 'Present' | 'Absent' | 'Late' | 'Excused' | null;
+      marked_at: string | null;
+      marked_by: string | null;
+      remarks: string | null;
+    }>;
+
+    const records: StudentAttendanceRecord[] = students.map((row) => ({
+      id: row.attendance_id ?? null,
+      student_id: row.student_id,
+      admission_number: row.admission_number,
+      full_name: row.full_name,
+      gender: row.gender,
+      class_id: row.class_id,
+      class_label: row.class_label,
+      attendance_date: targetDate,
+      status: row.raw_status ?? 'Present',
+      marked_at: row.marked_at ?? null,
+      marked_by: row.marked_by ?? targetClass.class_teacher_name,
+      remarks: row.remarks ?? '',
+    }));
+
+    const presentCount = records.filter((r) => r.status === 'Present').length;
+    const absentCount = records.filter((r) => r.status === 'Absent').length;
+    const lateCount = records.filter((r) => r.status === 'Late').length;
+    const excusedCount = records.filter((r) => r.status === 'Excused').length;
+
+    res.json({
+      class_info: targetClass,
+      selected_date: targetDate,
+      server_date: serverNow.date,
+      server_time: serverNow.time,
+      records,
+      already_marked: students.some((s) => s.attendance_id !== null),
+      summary: {
+        total_students: records.length,
+        present: presentCount,
+        absent: absentCount,
+        late: lateCount,
+        excused: excusedCount,
+      },
+    });
+  });
+
+  router.post('/attendance/students', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+    const classId = Number(req.body?.class_id);
+    const records = req.body?.records;
+    const serverNow = getKampalaDateAndTime();
+    const targetDate =
+      typeof req.body?.attendance_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.attendance_date.trim())
+        ? req.body.attendance_date.trim()
+        : serverNow.date;
+
+    if (!Number.isInteger(classId) || classId <= 0 || !Array.isArray(records)) {
+      res.status(400).json({ error: 'Valid class_id and student attendance records are required.' });
+      return;
+    }
+
+    const classRow = db
+      .prepare("SELECT id, TRIM(class_name || ' ' || stream) AS class_label FROM classes WHERE id = ?")
+      .get(classId) as { id: number; class_label: string } | undefined;
+    if (!classRow) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+
+    const validStatuses = new Set(['Present', 'Absent', 'Late', 'Excused']);
+    const upsert = db.prepare(
+      `INSERT INTO student_attendance (student_id, class_id, attendance_date, status, marked_at, marked_by, remarks)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(student_id, attendance_date) DO UPDATE SET
+         class_id = excluded.class_id,
+         status = excluded.status,
+         marked_at = excluded.marked_at,
+         marked_by = excluded.marked_by,
+         remarks = excluded.remarks`
+    );
+
+    db.exec('BEGIN');
+    try {
+      for (const item of records as Array<{ student_id: number; status: string; remarks?: string }>) {
+        const sid = Number(item.student_id);
+        if (!Number.isInteger(sid) || sid <= 0) continue;
+        const status = validStatuses.has(item.status) ? item.status : 'Present';
+        const remarks = typeof item.remarks === 'string' ? item.remarks.trim() : '';
+        upsert.run(sid, classId, targetDate, status, serverNow.time, req.authUser!.full_name, remarks);
+      }
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'MARK_CLASS_ATTENDANCE',
+        module: 'attendance',
+        target_id: `${classRow.class_label}-${targetDate}`,
+        details: `Recorded class attendance for ${classRow.class_label} (${records.length} pupils) on ${targetDate} at ${serverNow.time}.`,
+        ip_address: getClientIp(req),
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true, marked_at: serverNow.time, attendance_date: targetDate });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to save class attendance.' });
+    }
+  });
+
+  // ---------------- FULL SYSTEM MANUAL PDF DOWNLOAD ----------------
+
+  router.get('/app/download-manual', (_req, res) => {
+    const pdfBytes = buildSystemManualPdfBytes();
+    const buf = Buffer.from(pdfBytes);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="HANNA_SMS_Full_System_Manual.pdf"');
+    res.setHeader('Content-Length', String(buf.length));
+    res.send(buf);
   });
 
   // ---------------- APP DOWNLOAD (XAMPP PHP BUNDLE) ----------------

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AcademicsView, type AcademicsMode } from './components/AcademicsView.tsx';
 import { AppShell, type SidebarPageId } from './components/AppShell.tsx';
+import { AttendanceView } from './components/AttendanceView.tsx';
 import { AuditLogsView } from './components/AuditLogsView.tsx';
 import { ClassesView } from './components/ClassesView.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
@@ -9,9 +10,12 @@ import { FinanceSetupView, type FinanceSetupTab } from './components/FinanceSetu
 import { FinanceView } from './components/FinanceView.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
+import { ReportCardsView } from './components/ReportCardsView.tsx';
 import { ReportsView, type ReportType } from './components/ReportsView.tsx';
+import { StaffPaymentsView, type StaffPaymentMode } from './components/StaffPaymentsView.tsx';
 import { StaffView } from './components/StaffView.tsx';
 import { StudentsView } from './components/StudentsView.tsx';
+import { SystemGuideView } from './components/SystemGuideView.tsx';
 import { apiFetch, setAuthToken } from './lib/api.ts';
 import type { AuthUser } from './shared/types.ts';
 
@@ -25,6 +29,7 @@ type QuickActionKind =
   | 'staff'
   | 'class'
   | 'payment'
+  | 'staff-payment'
   | 'marks'
   | 'expense'
   | 'user'
@@ -68,6 +73,7 @@ export default function App() {
     else if (mod === 'classes-add') setQuickAction('class');
     else if (mod === 'students-add') setQuickAction('student');
     else if (mod === 'finance-collect') setQuickAction('payment');
+    else if (mod === 'payment-add') setQuickAction('staff-payment');
     else if (mod === 'expenses-add') setQuickAction('expense');
     else if (mod === 'users-add') setQuickAction('user');
     else setQuickAction(null);
@@ -115,9 +121,13 @@ export default function App() {
   const isAcademicAuthorized = user.role === 'admin' || user.role === 'teacher';
   const isAdmin = user.role === 'admin';
 
-  const isFinanceModule = activeModule.startsWith('finance-') || activeModule.startsWith('expenses-');
-  const isFinanceReport = activeModule.startsWith('reports-') && activeModule !== 'reports-student-list';
-  const isAcademicModule = activeModule.startsWith('academics-');
+  const isFinanceModule =
+    activeModule.startsWith('finance-') || activeModule.startsWith('expenses-') || activeModule.startsWith('payment-');
+  const isFinanceReport =
+    activeModule.startsWith('reports-') &&
+    activeModule !== 'reports-student-list' &&
+    activeModule !== 'reports-report-cards';
+  const isAcademicModule = activeModule.startsWith('academics-') || activeModule === 'attendance-students';
   const isUsersModule = activeModule.startsWith('users-');
 
   let safeModule: SidebarPageId = activeModule;
@@ -126,6 +136,13 @@ export default function App() {
   if (isUsersModule && !isAdmin) safeModule = 'dashboard';
   if ((activeModule === 'staff-add' || activeModule === 'classes-add') && !isAdmin) safeModule = 'dashboard';
   if (activeModule === 'students-add' && !isFinanceAuthorized) safeModule = 'dashboard';
+
+  const staffPaymentModeMap: Record<string, StaffPaymentMode> = {
+    'payment-add': 'add',
+    'payment-manage': 'manage',
+    'payment-list': 'list',
+    'payment-report': 'report',
+  };
 
   const financeSetupTabs: Record<string, FinanceSetupTab> = {
     'finance-academic-year': 'academic-year',
@@ -250,6 +267,26 @@ export default function App() {
         />
       )}
 
+      {(safeModule === 'academics-report-cards' || safeModule === 'reports-report-cards') && (
+        <ReportCardsView user={user} />
+      )}
+
+      {(safeModule === 'attendance-teachers' || safeModule === 'attendance-students') && (
+        <AttendanceView
+          user={user}
+          initialMode={safeModule === 'attendance-students' ? 'students' : 'teachers'}
+        />
+      )}
+
+      {safeModule in staffPaymentModeMap && isFinanceAuthorized && (
+        <StaffPaymentsView
+          user={user}
+          initialMode={staffPaymentModeMap[safeModule]}
+          openCreateOnMount={quickAction === 'staff-payment'}
+          onConsumeQuickAction={() => setQuickAction(null)}
+        />
+      )}
+
       {(safeModule === 'users-add' || safeModule === 'users-manage' || safeModule === 'users-logs') && isAdmin && (
         <AuditLogsView
           initialTab={safeModule === 'users-logs' ? 'logs' : 'users'}
@@ -257,6 +294,9 @@ export default function App() {
           onConsumeQuickAction={() => setQuickAction(null)}
         />
       )}
+
+      {safeModule === 'system-guide' && <SystemGuideView />}
+
       <OfflineIndicator />
     </AppShell>
   );

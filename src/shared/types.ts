@@ -188,3 +188,112 @@ export interface SubjectAssignment {
   teacher_name: string | null;
 }
 
+export interface ReportCardSubjectRow {
+  id?: number;
+  subject_code: string;
+  subject_name: string;
+  is_ple_core: number;
+  mid_term_score: number;
+  end_term_score: number;
+  total_score: number;
+  grade: string;
+  teacher_remark: string;
+  teacher_initials: string;
+  sort_order: number;
+}
+
+export interface StudentReportCard {
+  id: number;
+  student_id: number;
+  term_year: string;
+  class_teacher_comment: string;
+  class_teacher_name: string;
+  headteacher_comment: string;
+  headteacher_name: string;
+  next_term_begins: string;
+  class_position: string;
+  conduct: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface StudentReportCardResponse {
+  student: Student;
+  class_teacher_name: string | null;
+  class_size: number;
+  eligible_for_ple_grading: boolean;
+  report_card: StudentReportCard;
+  subjects: ReportCardSubjectRow[];
+  summary: {
+    total_marks: number;
+    max_marks: number;
+    average_score: number;
+    aggregate_score: number | null;
+    division: string | null;
+  };
+}
+
+export interface StaffPayment {
+  id: number;
+  voucher_number: string;
+  staff_id: number;
+  staff_code: string;
+  staff_name: string;
+  staff_role: string;
+  monthly_salary: number;
+  payment_month: string;
+  demanded_amount: number;
+  amount_paid: number;
+  balance_demanded: number;
+  payment_method: 'Cash' | 'Mobile Money' | 'Bank Transfer';
+  payment_date: string;
+  paid_by: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface StaffPaymentDemandSummary {
+  staff_id: number;
+  staff_code: string;
+  full_name: string;
+  role: string;
+  phone_number: string;
+  monthly_salary: number;
+  total_demanded: number;
+  total_paid: number;
+  balance_demanded: number;
+  status: 'Cleared' | 'Partial' | 'Unpaid';
+}
+
+export interface TeacherAttendanceRecord {
+  id: number | null;
+  staff_id: number;
+  staff_code: string;
+  full_name: string;
+  role: string;
+  assigned_class_subjects: string;
+  attendance_date: string;
+  arrival_time: string | null;
+  departure_time: string | null;
+  status: 'Present' | 'Late' | 'Half Day' | 'Absent' | 'Not Signed In';
+  notes: string;
+  recorded_by: string;
+}
+
+export interface StudentAttendanceRecord {
+  id: number | null;
+  student_id: number;
+  admission_number: string;
+  full_name: string;
+  gender: 'Male' | 'Female';
+  class_id: number;
+  class_label: string;
+  attendance_date: string;
+  status: 'Present' | 'Absent' | 'Late' | 'Excused';
+  marked_at: string | null;
+  marked_by: string;
+  remarks: string;
+}
+
+
+

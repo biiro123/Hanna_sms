@@ -170,3 +170,19 @@ export function parseTermYear(termYear: string): { termLabel: string; yearLabel:
     yearLabel,
   };
 }
+
+export function isUpperPrimaryEligible(classLabel: string): boolean {
+  return /^P\s*[67]\b/i.test(String(classLabel || '').trim());
+}
+
+export function defaultTeacherRemark(totalScore: number): string {
+  const s = Math.round(Number(totalScore) || 0);
+  if (s >= 90) return 'Excellent, keep it up';
+  if (s >= 80) return 'Very good work';
+  if (s >= 70) return 'Good performance';
+  if (s >= 60) return 'Satisfactory effort';
+  if (s >= 50) return 'Fair, work harder';
+  if (s >= 40) return 'Needs more practice';
+  return 'Put in serious effort';
+}
+

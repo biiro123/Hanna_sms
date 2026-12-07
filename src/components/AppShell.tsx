@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   Banknote,
   BookOpen,
+  BookOpenCheck,
+  CalendarCheck2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -14,6 +16,7 @@ import {
   School,
   Shield,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { AuthUser, UserRole } from '../shared/types.ts';
@@ -49,20 +52,29 @@ export type SidebarPageId =
   | 'reports-profit-loss'
   | 'reports-outstanding'
   | 'reports-student-list'
+  | 'reports-report-cards'
   | 'academics-add-subject'
   | 'academics-assign-subject'
   | 'academics-manage-subjects'
   | 'academics-enter-marks'
   | 'academics-view-marks'
   | 'academics-results-marks'
+  | 'academics-report-cards'
   | 'academics-p7-marklist'
   | 'academics-others-marklist'
   | 'academics-manage-marks'
   | 'academics-promote'
   | 'academics-export-marks'
+  | 'attendance-teachers'
+  | 'attendance-students'
+  | 'payment-add'
+  | 'payment-manage'
+  | 'payment-list'
+  | 'payment-report'
   | 'users-add'
   | 'users-manage'
-  | 'users-logs';
+  | 'users-logs'
+  | 'system-guide';
 
 export type ModuleId = SidebarPageId;
 
@@ -155,6 +167,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'reports-profit-loss', label: 'Profit & Loss', roles: ['admin', 'bursar'] },
       { id: 'reports-outstanding', label: 'Outstanding Students', roles: ['admin', 'bursar'] },
       { id: 'reports-student-list', label: 'Student List', sectionHeader: 'STUDENT REPORTS' },
+      { id: 'reports-report-cards', label: 'End of Term Report Cards' },
     ],
   },
   {
@@ -169,11 +182,34 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'academics-enter-marks', label: 'Enter Marks' },
       { id: 'academics-view-marks', label: 'View Marks' },
       { id: 'academics-results-marks', label: 'Results Marks' },
+      { id: 'academics-report-cards', label: 'Report Cards (40/60)' },
       { id: 'academics-p7-marklist', label: 'Class Mark List P7' },
       { id: 'academics-others-marklist', label: 'Class Mark List Others' },
       { id: 'academics-manage-marks', label: 'Manage Marks' },
       { id: 'academics-promote', label: 'Promote Students' },
       { id: 'academics-export-marks', label: 'Export Marks' },
+    ],
+  },
+  {
+    key: 'attendance',
+    label: 'Attendance',
+    icon: CalendarCheck2,
+    roles: ['admin', 'bursar', 'teacher'],
+    items: [
+      { id: 'attendance-teachers', label: 'Teachers Attendance' },
+      { id: 'attendance-students', label: 'Students Attendance', roles: ['admin', 'teacher'] },
+    ],
+  },
+  {
+    key: 'payment',
+    label: 'Payment',
+    icon: Wallet,
+    roles: ['admin', 'bursar'],
+    items: [
+      { id: 'payment-add', label: 'Add Payment' },
+      { id: 'payment-manage', label: 'Manage Payments' },
+      { id: 'payment-list', label: 'Payment List' },
+      { id: 'payment-report', label: 'Payment Report' },
     ],
   },
   {
@@ -200,6 +236,7 @@ function getSectionKeyForPage(page: SidebarPageId): string | null {
 
 function getPageTitle(page: SidebarPageId): string {
   if (page === 'dashboard') return 'Dashboard';
+  if (page === 'system-guide') return 'System Guide & PDF Manual';
   for (const section of SIDEBAR_SECTIONS) {
     const found = section.items.find((i) => i.id === page);
     if (found) return `${section.label} · ${found.label}`;
@@ -232,6 +269,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     expenses: true,
     reports: true,
     academics: true,
+    attendance: true,
+    payment: true,
     users: true,
   });
 
@@ -271,6 +310,21 @@ export const AppShell: React.FC<AppShellProps> = ({
       >
         <LayoutDashboard className="w-4 h-4 shrink-0" />
         {!isCollapsed && <span>MAIN MENU</span>}
+      </button>
+
+      {/* System Guide & Full PDF Manual */}
+      <button
+        type="button"
+        onClick={() => handleNavClick('system-guide')}
+        title={isCollapsed ? 'System Guide & PDF' : undefined}
+        className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-bold tracking-wide transition-colors cursor-pointer ${
+          activeModule === 'system-guide'
+            ? 'bg-[#16803C] text-white'
+            : 'text-white/90 hover:bg-white/15 hover:text-white'
+        }`}
+      >
+        <BookOpenCheck className="w-4 h-4 shrink-0" />
+        {!isCollapsed && <span>System Guide &amp; PDF</span>}
       </button>
 
       {/* Grouped Accordion Sections */}

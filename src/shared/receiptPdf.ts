@@ -1,5 +1,5 @@
 import { formatUgx, numberToUgxWords, parseTermYear } from './grading.ts';
-import type { FinancePayment } from './types.ts';
+import type { FinancePayment, StaffPayment } from './types.ts';
 
 function escPdf(text: string): string {
   return text
@@ -233,3 +233,167 @@ export function downloadReceiptPdf(
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Generates an official A4 PDF Staff Payment Voucher / Receipt with signature lines
+ * for both the paying officer and the receiving staff member.
+ */
+export function downloadStaffPaymentReceiptPdf(payment: StaffPayment): void {
+  const words = numberToUgxWords(payment.amount_paid);
+  const wordsLines = wrapText(`Amount in Words: ${words}`, 74);
+
+  const cmds: string[] = [];
+  const fillRgb = (r: number, g: number, b: number) => `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg`;
+  const strokeRgb = (r: number, g: number, b: number) => `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG`;
+
+  const rectFill = (x: number, y: number, w: number, h: number, r: number, g: number, b: number) => {
+    cmds.push(`${fillRgb(r, g, b)} ${x} ${y} ${w} ${h} re f`);
+  };
+  const rectBox = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fr: number,
+    fg: number,
+    fb: number,
+    sr: number,
+    sg: number,
+    sb: number
+  ) => {
+    cmds.push(`${fillRgb(fr, fg, fb)} ${strokeRgb(sr, sg, sb)} 0.8 w ${x} ${y} ${w} ${h} re B`);
+  };
+  const text = (
+    x: number,
+    y: number,
+    size: number,
+    font: 'F1' | 'F2',
+    r: number,
+    g: number,
+    b: number,
+    value: string
+  ) => {
+    cmds.push(`BT /${font} ${size} Tf ${fillRgb(r, g, b)} ${x} ${y} Td (${escPdf(value)}) Tj ET`);
+  };
+  const centeredText = (
+    centerX: number,
+    y: number,
+    size: number,
+    font: 'F1' | 'F2',
+    r: number,
+    g: number,
+    b: number,
+    value: string
+  ) => {
+    const charFactor = font === 'F2' ? 0.56 : 0.51;
+    const estWidth = value.length * size * charFactor;
+    const x = Math.max(48, Math.round(centerX - estWidth / 2));
+    text(x, y, size, font, r, g, b, value);
+  };
+
+  const cardX = 48;
+  const cardW = 499;
+  const cardTop = 785;
+  const cardBottom = 185;
+  const cardH = cardTop - cardBottom;
+
+  rectBox(cardX, cardBottom, cardW, cardH, 1, 1, 1, 0.82, 0.86, 0.91);
+  rectFill(cardX, cardTop - 6, cardW, 6, 0.086, 0.725, 0.549); // Green top bar
+  rectFill(cardX, cardBottom, cardW, 6, 0.043, 0.388, 0.808); // Blue bottom bar
+
+  const cx = cardX + cardW / 2;
+  centeredText(cx, 742, 14, 'F2', 0.08, 0.12, 0.18, 'HANNA ISLAMIC PRIMARY SCHOOL');
+  centeredText(cx, 725, 9.5, 'F1', 0.35, 0.4, 0.48, 'P.O BOX 1, BUTALEJA UGANDA');
+  centeredText(cx, 704, 12, 'F2', 0.043, 0.388, 0.808, 'STAFF PAYMENT VOUCHER & OFFICIAL RECEIPT');
+
+  const innerX = cardX + 26;
+  const innerW = cardW - 52;
+  const halfW = (innerW - 10) / 2;
+
+  const drawField = (x: number, y: number, w: number, h: number, label: string, val: string) => {
+    rectBox(x, y, w, h, 0.975, 0.985, 0.995, 0.88, 0.91, 0.95);
+    text(x + 8, y + h - 17, 9.5, 'F2', 0.14, 0.18, 0.25, `${label}:`);
+    text(x + 110, y + h - 17, 9.5, 'F1', 0.1, 0.13, 0.18, val);
+  };
+
+  drawField(innerX, 650, halfW, 26, 'Voucher No.', payment.voucher_number);
+  drawField(innerX + halfW + 10, 650, halfW, 26, 'Payment Date', payment.payment_date);
+  drawField(innerX, 618, halfW, 26, 'Staff Name', payment.staff_name);
+  drawField(innerX + halfW + 10, 618, halfW, 26, 'Staff ID / Role', `${payment.staff_code} (${payment.staff_role})`);
+  drawField(innerX, 586, halfW, 26, 'Pay Period', payment.payment_month);
+  drawField(innerX + halfW + 10, 586, halfW, 26, 'Method', payment.payment_method);
+
+  // Highlighted Paid Amount Banner
+  rectBox(innerX, 540, innerW, 34, 0.92, 0.985, 0.95, 0.65, 0.88, 0.74);
+  text(innerX + 12, 553, 10.5, 'F2', 0.05, 0.38, 0.2, 'AMOUNT PAID:');
+  text(innerX + 115, 553, 13, 'F2', 0.05, 0.38, 0.2, formatUgx(payment.amount_paid));
+  text(innerX + innerW - 165, 553, 9.5, 'F2', 0.05, 0.38, 0.2, `STATUS: ${payment.balance_demanded <= 0 ? 'PAID IN FULL' : 'PARTIAL PAYMENT'}`);
+
+  const wordsBoxH = Math.max(28, 16 + wordsLines.length * 13);
+  const wordsBoxY = 530 - wordsBoxH;
+  rectBox(innerX, wordsBoxY, innerW, wordsBoxH, 0.996, 0.968, 0.922, 0.95, 0.85, 0.7);
+  wordsLines.forEach((line, idx) => {
+    const lineY = wordsBoxY + wordsBoxH - 17 - idx * 13;
+    text(innerX + 10, lineY, 9.5, idx === 0 ? 'F2' : 'F1', 0.16, 0.18, 0.22, line);
+  });
+
+  const finY = wordsBoxY - 38;
+  drawField(innerX, finY, halfW, 26, 'Amount Demanded', formatUgx(payment.demanded_amount));
+  drawField(innerX + halfW + 10, finY, halfW, 26, 'Balance Demanded', formatUgx(payment.balance_demanded));
+
+  if (payment.notes) {
+    text(innerX, finY - 22, 9, 'F1', 0.32, 0.36, 0.42, `Notes: ${payment.notes.slice(0, 82)}`);
+  }
+
+  // Signature Confirmation Boxes
+  const sigBoxY = finY - 122;
+  rectBox(innerX, sigBoxY, halfW, 82, 0.99, 0.99, 1, 0.82, 0.85, 0.9);
+  text(innerX + 10, sigBoxY + 64, 9, 'F2', 0.043, 0.388, 0.808, 'AUTHORIZED & PAID BY');
+  text(innerX + 10, sigBoxY + 49, 8.5, 'F1', 0.2, 0.24, 0.3, `Officer: ${payment.paid_by}`);
+  text(innerX + 10, sigBoxY + 20, 9, 'F1', 0.2, 0.24, 0.3, 'Signature: ________________________');
+  text(innerX + 10, sigBoxY + 7, 8, 'F1', 0.4, 0.45, 0.52, `Date: ${payment.payment_date}`);
+
+  const rightSigX = innerX + halfW + 10;
+  rectBox(rightSigX, sigBoxY, halfW, 82, 0.97, 0.995, 0.98, 0.65, 0.85, 0.72);
+  text(rightSigX + 10, sigBoxY + 64, 9, 'F2', 0.086, 0.5, 0.24, 'RECEIVED BY (STAFF CONFIRMATION)');
+  text(rightSigX + 10, sigBoxY + 49, 8.5, 'F1', 0.2, 0.24, 0.3, `Staff: ${payment.staff_name}`);
+  text(rightSigX + 10, sigBoxY + 20, 9, 'F1', 0.2, 0.24, 0.3, 'Staff Signature: ____________________');
+  text(rightSigX + 10, sigBoxY + 7, 8, 'F1', 0.4, 0.45, 0.52, 'Date Signed: _____________________');
+
+  centeredText(cx, sigBoxY - 22, 8.5, 'F2', 0.35, 0.4, 0.48, 'OFFICIAL SCHOOL STAMP & BURSAR RECORD — HANNA ISLAMIC PRIMARY SCHOOL');
+
+  const streamContent = cmds.join('\n');
+  const objects: string[] = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj;
+  }
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+  const blob = new Blob([pdf], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `Staff_Payment_${payment.voucher_number.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+

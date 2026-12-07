@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { calculatePleResults } from '../src/shared/grading.ts';
+import {
+  calculatePleResults,
+  defaultTeacherRemark,
+  isUpperPrimaryEligible,
+  scoreToPleGrade,
+} from '../src/shared/grading.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'hanna_sms.db');
@@ -213,6 +218,76 @@ function initSchema(db: DatabaseSync): void {
       staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
       UNIQUE(subject_id, class_id)
     );
+
+    CREATE TABLE IF NOT EXISTS report_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      term_year TEXT NOT NULL,
+      class_teacher_comment TEXT NOT NULL DEFAULT '',
+      class_teacher_name TEXT NOT NULL DEFAULT '',
+      headteacher_comment TEXT NOT NULL DEFAULT '',
+      headteacher_name TEXT NOT NULL DEFAULT 'Mr. Ssemakula David',
+      next_term_begins TEXT NOT NULL DEFAULT '2026-09-07',
+      class_position TEXT NOT NULL DEFAULT '',
+      conduct TEXT NOT NULL DEFAULT 'Good',
+      updated_by TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(student_id, term_year)
+    );
+
+    CREATE TABLE IF NOT EXISTS report_card_subjects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_card_id INTEGER NOT NULL REFERENCES report_cards(id) ON DELETE CASCADE,
+      subject_code TEXT NOT NULL,
+      subject_name TEXT NOT NULL,
+      is_ple_core INTEGER NOT NULL DEFAULT 1,
+      mid_term_score REAL NOT NULL DEFAULT 0,
+      end_term_score REAL NOT NULL DEFAULT 0,
+      total_score INTEGER NOT NULL DEFAULT 0,
+      grade TEXT NOT NULL DEFAULT '',
+      teacher_remark TEXT NOT NULL DEFAULT '',
+      teacher_initials TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS staff_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      voucher_number TEXT NOT NULL UNIQUE,
+      staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+      payment_month TEXT NOT NULL,
+      demanded_amount INTEGER NOT NULL DEFAULT 0,
+      amount_paid INTEGER NOT NULL DEFAULT 0,
+      balance_demanded INTEGER NOT NULL DEFAULT 0,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('Cash', 'Mobile Money', 'Bank Transfer')),
+      payment_date TEXT NOT NULL,
+      paid_by TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS teacher_attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+      attendance_date TEXT NOT NULL,
+      arrival_time TEXT,
+      departure_time TEXT,
+      status TEXT NOT NULL DEFAULT 'Present' CHECK (status IN ('Present', 'Late', 'Half Day', 'Absent')),
+      notes TEXT NOT NULL DEFAULT '',
+      recorded_by TEXT NOT NULL DEFAULT '',
+      UNIQUE(staff_id, attendance_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS student_attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      attendance_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Present' CHECK (status IN ('Present', 'Absent', 'Late', 'Excused')),
+      marked_at TEXT NOT NULL DEFAULT '',
+      marked_by TEXT NOT NULL DEFAULT '',
+      remarks TEXT NOT NULL DEFAULT '',
+      UNIQUE(student_id, attendance_date)
+    );
   `);
 
   seedSetupTablesIfEmpty(db);
@@ -293,6 +368,192 @@ function seedSetupTablesIfEmpty(db: DatabaseSync): void {
         if (p7Red) insertAssign.run(s.id, p7Red.id, p7Red.class_teacher_id);
       }
     }
+  }
+
+  seedReportCardsIfEmpty(db);
+  seedStaffPaymentsAndAttendanceIfEmpty(db);
+}
+
+function seedReportCardsIfEmpty(db: DatabaseSync): void {
+  const rcCount = (db.prepare('SELECT COUNT(*) AS count FROM report_cards').get() as { count: number }).count;
+  if (rcCount > 0) return;
+
+  const rows = db
+    .prepare(
+      `SELECT am.student_id, am.term_year, am.english_score, am.math_score, am.science_score, am.sst_score,
+              am.aggregate_score, am.division,
+              TRIM(c.class_name || ' ' || c.stream) AS class_label,
+              COALESCE(st.full_name, 'Class Teacher') AS class_teacher_name
+       FROM academic_marks am
+       JOIN students s ON s.id = am.student_id
+       JOIN classes c ON c.id = s.class_id
+       LEFT JOIN staff st ON st.id = c.class_teacher_id`
+    )
+    .all() as Array<{
+      student_id: number;
+      term_year: string;
+      english_score: number;
+      math_score: number;
+      science_score: number;
+      sst_score: number;
+      aggregate_score: number;
+      division: string;
+      class_label: string;
+      class_teacher_name: string;
+    }>;
+
+  if (rows.length === 0) return;
+
+  const insertRc = db.prepare(
+    `INSERT OR IGNORE INTO report_cards (
+       student_id, term_year, class_teacher_comment, class_teacher_name,
+       headteacher_comment, headteacher_name, next_term_begins, class_position, conduct, updated_by
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertSub = db.prepare(
+    `INSERT INTO report_card_subjects (
+       report_card_id, subject_code, subject_name, is_ple_core,
+       mid_term_score, end_term_score, total_score, grade, teacher_remark, teacher_initials, sort_order
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  rows.forEach((row, idx) => {
+    const eligible = isUpperPrimaryEligible(row.class_label);
+    const avg = (row.english_score + row.math_score + row.science_score + row.sst_score) / 4;
+    const ctComment =
+      avg >= 80
+        ? 'Disciplined and hardworking pupil. Keep aiming for excellence next term.'
+        : avg >= 65
+          ? 'Good steady progress shown throughout the term. More revision in weak areas encouraged.'
+          : 'Fair effort. Needs closer supervision and regular daily revision at home.';
+    const htComment = eligible
+      ? row.division === 'Division 1'
+        ? 'Promising candidate! Maintain this high standard towards UNEB PLE.'
+        : 'Work harder with teachers and complete all holiday assignments.'
+      : 'Good termly progress. Prepare well for next term.';
+
+    const res = insertRc.run(
+      row.student_id,
+      row.term_year,
+      ctComment,
+      row.class_teacher_name,
+      htComment,
+      'Mr. Ssemakula David',
+      '2026-09-07',
+      `${idx + 1} / ${rows.length}`,
+      'Very Good',
+      'System'
+    );
+    const rcId = Number(res.lastInsertRowid);
+    if (!rcId) return;
+
+    const subjects: Array<[string, string, number, number, string]> = [
+      ['ENG', 'English Language', 1, row.english_score, 'O.P'],
+      ['MTC', 'Mathematics', 1, row.math_score, 'N.G'],
+      ['SCI', 'Integrated Science', 1, row.science_score, 'T.S'],
+      ['SST', 'Social Studies', 1, row.sst_score, 'O.P'],
+      ['IRE', 'Islamic Religious Education', 0, Math.min(98, Math.round(avg + 4)), 'M.B'],
+    ];
+
+    subjects.forEach(([code, name, isCore, totalRaw, initials], sIdx) => {
+      const total = Math.max(0, Math.min(100, Math.round(totalRaw)));
+      const mid = Math.min(40, Math.round(total * 0.4));
+      const eot = Math.max(0, Math.min(60, total - mid));
+      const grade = eligible ? scoreToPleGrade(total).code : '';
+      insertSub.run(rcId, code, name, isCore, mid, eot, total, grade, defaultTeacherRemark(total), initials, sIdx + 1);
+    });
+  });
+}
+
+export function getKampalaDateAndTime(): { date: string; time: string } {
+  const now = new Date();
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Kampala',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Kampala',
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(now);
+  return { date, time };
+}
+
+function seedStaffPaymentsAndAttendanceIfEmpty(db: DatabaseSync): void {
+  const spCount = (db.prepare('SELECT COUNT(*) AS count FROM staff_payments').get() as { count: number }).count;
+  if (spCount === 0) {
+    const staffRows = db
+      .prepare('SELECT id, staff_id, full_name, monthly_salary FROM staff ORDER BY id ASC')
+      .all() as Array<{ id: number; staff_id: string; full_name: string; monthly_salary: number | null }>;
+
+    const staffByCode = new Map<string, { id: number; salary: number }>();
+    for (const s of staffRows) {
+      staffByCode.set(s.staff_id, { id: s.id, salary: Number(s.monthly_salary || 0) });
+    }
+
+    const insertSp = db.prepare(
+      `INSERT INTO staff_payments (
+         voucher_number, staff_id, payment_month, demanded_amount, amount_paid, balance_demanded,
+         payment_method, payment_date, paid_by, notes
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const seeds: Array<[string, string, string, number, number, string, string, string, string]> = [
+      ['SPV-2026-001', 'STF-001', 'May 2026', 1800000, 1800000, 'Bank Transfer', '2026-05-30', 'Ms. Namukasa Esther', 'May salary settled in full'],
+      ['SPV-2026-002', 'STF-002', 'May 2026', 1400000, 1400000, 'Bank Transfer', '2026-05-30', 'Ms. Namukasa Esther', 'May salary settled in full'],
+      ['SPV-2026-003', 'STF-003', 'May 2026', 1100000, 700000, 'Mobile Money', '2026-05-31', 'Ms. Namukasa Esther', 'Part salary advance; balance UGX 400,000 demanded'],
+      ['SPV-2026-004', 'STF-004', 'May 2026', 1100000, 1100000, 'Cash', '2026-05-31', 'Ms. Namukasa Esther', 'May salary paid at Bursar desk'],
+      ['SPV-2026-005', 'STF-005', 'May 2026', 1000000, 600000, 'Mobile Money', '2026-06-01', 'Ms. Namukasa Esther', 'Installment 1 paid; UGX 400,000 balance pending'],
+    ];
+
+    for (const row of seeds) {
+      const target = staffByCode.get(row[1]);
+      if (!target) continue;
+      const balance = Math.max(0, row[3] - row[4]);
+      insertSp.run(row[0], target.id, row[2], row[3], row[4], balance, row[5], row[6], row[7], row[8]);
+    }
+  }
+
+  const taCount = (db.prepare('SELECT COUNT(*) AS count FROM teacher_attendance').get() as { count: number }).count;
+  if (taCount === 0) {
+    const { date: today } = getKampalaDateAndTime();
+    const teachers = db
+      .prepare("SELECT id, staff_id FROM staff WHERE status = 'Active' AND role = 'Teacher' ORDER BY id ASC LIMIT 2")
+      .all() as Array<{ id: number; staff_id: string }>;
+    const insertTa = db.prepare(
+      `INSERT OR IGNORE INTO teacher_attendance (staff_id, attendance_date, arrival_time, departure_time, status, notes, recorded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    if (teachers[0]) {
+      insertTa.run(teachers[0].id, today, '07:42:15', null, 'Present', 'Morning assembly duty', 'System');
+    }
+    if (teachers[1]) {
+      insertTa.run(teachers[1].id, today, '08:09:40', null, 'Late', 'Arrived after 08:00 AM', 'System');
+    }
+  }
+
+  const saCount = (db.prepare('SELECT COUNT(*) AS count FROM student_attendance').get() as { count: number }).count;
+  if (saCount === 0) {
+    const { date: today, time: nowTime } = getKampalaDateAndTime();
+    const p7Students = db
+      .prepare(
+        `SELECT s.id, s.class_id FROM students s
+         JOIN classes c ON c.id = s.class_id
+         WHERE s.status = 'Active' AND c.class_name = 'P7' AND c.stream = 'Blue'`
+      )
+      .all() as Array<{ id: number; class_id: number }>;
+    const insertSa = db.prepare(
+      `INSERT OR IGNORE INTO student_attendance (student_id, class_id, attendance_date, status, marked_at, marked_by, remarks)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    p7Students.forEach((stu, idx) => {
+      const st = idx === 4 ? 'Late' : 'Present';
+      insertSa.run(stu.id, stu.class_id, today, st, nowTime, 'Mrs. Nakato Grace', idx === 4 ? 'Arrived during first lesson' : '');
+    });
   }
 }
 
