@@ -68,6 +68,8 @@ export interface FinancePayment {
   recorded_by: string;
   notes: string;
   student_balance?: number;
+  termly_fee?: number;
+  total_paid?: number;
 }
 
 export interface Expense {
@@ -132,3 +134,57 @@ export interface DashboardSummary {
   top_p7_candidates: AcademicMark[];
   class_enrollment: Array<{ class_label: string; student_count: number; termly_tuition_fee: number }>;
 }
+
+export interface AcademicYear {
+  id: number;
+  year_name: string;
+  status: 'Active' | 'Inactive';
+  created_at: string;
+}
+
+export interface SchoolTerm {
+  id: number;
+  term_name: string;
+  academic_year: string;
+  start_date: string;
+  end_date: string;
+  status: 'Active' | 'Inactive';
+}
+
+export interface FeeCategory {
+  id: number;
+  name: string;
+  description: string;
+  default_amount: number;
+  status: 'Active' | 'Inactive';
+}
+
+export interface FeeStructureItem {
+  id: number;
+  class_id: number;
+  class_label: string;
+  fee_category_id: number;
+  category_name: string;
+  term_year: string;
+  amount: number;
+}
+
+export interface SubjectItem {
+  id: number;
+  code: string;
+  name: string;
+  is_ple_core: number;
+  status: 'Active' | 'Inactive';
+}
+
+export interface SubjectAssignment {
+  id: number;
+  subject_id: number;
+  subject_code: string;
+  subject_name: string;
+  class_id: number;
+  class_label: string;
+  staff_id: number | null;
+  teacher_name: string | null;
+}
+

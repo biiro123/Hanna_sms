@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import {
-  Activity,
   Banknote,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
@@ -12,46 +12,205 @@ import {
   Menu,
   Receipt,
   School,
+  Shield,
   Users,
   X,
 } from 'lucide-react';
 import type { AuthUser, UserRole } from '../shared/types.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
-export type ModuleId =
+export type SidebarPageId =
   | 'dashboard'
-  | 'students'
-  | 'classes'
-  | 'staff'
-  | 'finance'
-  | 'expenses'
-  | 'academics'
-  | 'reports'
-  | 'logs';
+  | 'staff-add'
+  | 'staff-manage'
+  | 'classes-add'
+  | 'classes-manage'
+  | 'classes-list'
+  | 'students-add'
+  | 'students-manage'
+  | 'finance-academic-year'
+  | 'finance-categories'
+  | 'finance-terms'
+  | 'finance-structure'
+  | 'finance-assign'
+  | 'finance-collect'
+  | 'finance-payments'
+  | 'finance-debtors'
+  | 'expenses-add'
+  | 'expenses-manage'
+  | 'expenses-daily'
+  | 'expenses-term'
+  | 'expenses-annual'
+  | 'reports-daily'
+  | 'reports-term'
+  | 'reports-annual'
+  | 'reports-student-statement'
+  | 'reports-profit-loss'
+  | 'reports-outstanding'
+  | 'reports-student-list'
+  | 'academics-add-subject'
+  | 'academics-assign-subject'
+  | 'academics-manage-subjects'
+  | 'academics-enter-marks'
+  | 'academics-view-marks'
+  | 'academics-results-marks'
+  | 'academics-p7-marklist'
+  | 'academics-others-marklist'
+  | 'academics-manage-marks'
+  | 'academics-promote'
+  | 'academics-export-marks'
+  | 'users-add'
+  | 'users-manage'
+  | 'users-logs';
 
-interface NavItem {
-  id: ModuleId;
+export type ModuleId = SidebarPageId;
+
+interface SubItem {
+  id: SidebarPageId;
+  label: string;
+  roles?: UserRole[];
+  sectionHeader?: string;
+}
+
+interface SidebarSection {
+  key: string;
   label: string;
   icon: React.FC<{ className?: string }>;
   roles: UserRole[];
+  items: SubItem[];
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'MAIN MENU', icon: LayoutDashboard, roles: ['admin', 'bursar', 'teacher'] },
-  { id: 'staff', label: 'Staff', icon: Users, roles: ['admin', 'bursar', 'teacher'] },
-  { id: 'classes', label: 'Classes', icon: School, roles: ['admin', 'bursar', 'teacher'] },
-  { id: 'students', label: 'Students', icon: GraduationCap, roles: ['admin', 'bursar', 'teacher'] },
-  { id: 'finance', label: 'Finance', icon: Banknote, roles: ['admin', 'bursar'] },
-  { id: 'expenses', label: 'Expenses', icon: Receipt, roles: ['admin', 'bursar'] },
-  { id: 'reports', label: 'Reports', icon: FileSpreadsheet, roles: ['admin', 'bursar', 'teacher'] },
-  { id: 'academics', label: 'Academics', icon: BookOpen, roles: ['admin', 'teacher'] },
-  { id: 'logs', label: 'Users & Logs', icon: Activity, roles: ['admin'] },
+const SIDEBAR_SECTIONS: SidebarSection[] = [
+  {
+    key: 'staff',
+    label: 'Staff',
+    icon: Users,
+    roles: ['admin', 'bursar', 'teacher'],
+    items: [
+      { id: 'staff-add', label: 'Add Staff', roles: ['admin'] },
+      { id: 'staff-manage', label: 'Manage Staff' },
+    ],
+  },
+  {
+    key: 'classes',
+    label: 'Classes',
+    icon: School,
+    roles: ['admin', 'bursar', 'teacher'],
+    items: [
+      { id: 'classes-add', label: 'Add Class', roles: ['admin'] },
+      { id: 'classes-manage', label: 'Manage Classes' },
+      { id: 'classes-list', label: 'Class List' },
+    ],
+  },
+  {
+    key: 'students',
+    label: 'Students',
+    icon: GraduationCap,
+    roles: ['admin', 'bursar', 'teacher'],
+    items: [
+      { id: 'students-add', label: 'Add Student', roles: ['admin', 'bursar'] },
+      { id: 'students-manage', label: 'Manage Students' },
+    ],
+  },
+  {
+    key: 'finance',
+    label: 'Finance',
+    icon: Banknote,
+    roles: ['admin', 'bursar'],
+    items: [
+      { id: 'finance-academic-year', label: 'Academic Year' },
+      { id: 'finance-categories', label: 'Fee Categories' },
+      { id: 'finance-terms', label: 'Terms' },
+      { id: 'finance-structure', label: 'Fee Structure' },
+      { id: 'finance-assign', label: 'Assign Fees' },
+      { id: 'finance-collect', label: 'Collect Payment' },
+      { id: 'finance-payments', label: 'Payment List' },
+      { id: 'finance-debtors', label: 'Debtor List' },
+    ],
+  },
+  {
+    key: 'expenses',
+    label: 'Expenses',
+    icon: Receipt,
+    roles: ['admin', 'bursar'],
+    items: [
+      { id: 'expenses-add', label: 'Add Expense' },
+      { id: 'expenses-manage', label: 'Manage Expenses' },
+      { id: 'expenses-daily', label: 'Daily Report' },
+      { id: 'expenses-term', label: 'Term Report' },
+      { id: 'expenses-annual', label: 'Annual Report' },
+    ],
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    icon: FileSpreadsheet,
+    roles: ['admin', 'bursar', 'teacher'],
+    items: [
+      { id: 'reports-daily', label: 'Daily Collection', roles: ['admin', 'bursar'], sectionHeader: 'FINANCE REPORTS' },
+      { id: 'reports-term', label: 'Term Report', roles: ['admin', 'bursar'] },
+      { id: 'reports-annual', label: 'Annual Report', roles: ['admin', 'bursar'] },
+      { id: 'reports-student-statement', label: 'Student Statement', roles: ['admin', 'bursar'] },
+      { id: 'reports-profit-loss', label: 'Profit & Loss', roles: ['admin', 'bursar'] },
+      { id: 'reports-outstanding', label: 'Outstanding Students', roles: ['admin', 'bursar'] },
+      { id: 'reports-student-list', label: 'Student List', sectionHeader: 'STUDENT REPORTS' },
+    ],
+  },
+  {
+    key: 'academics',
+    label: 'Academics',
+    icon: BookOpen,
+    roles: ['admin', 'teacher'],
+    items: [
+      { id: 'academics-add-subject', label: 'Add Subject', sectionHeader: 'SETUP & MARKS' },
+      { id: 'academics-assign-subject', label: 'Assign Subject' },
+      { id: 'academics-manage-subjects', label: 'Manage Subjects' },
+      { id: 'academics-enter-marks', label: 'Enter Marks' },
+      { id: 'academics-view-marks', label: 'View Marks' },
+      { id: 'academics-results-marks', label: 'Results Marks' },
+      { id: 'academics-p7-marklist', label: 'Class Mark List P7' },
+      { id: 'academics-others-marklist', label: 'Class Mark List Others' },
+      { id: 'academics-manage-marks', label: 'Manage Marks' },
+      { id: 'academics-promote', label: 'Promote Students' },
+      { id: 'academics-export-marks', label: 'Export Marks' },
+    ],
+  },
+  {
+    key: 'users',
+    label: 'Users',
+    icon: Shield,
+    roles: ['admin'],
+    items: [
+      { id: 'users-add', label: 'Add User' },
+      { id: 'users-manage', label: 'Manage Users' },
+      { id: 'users-logs', label: 'Audit Logs' },
+    ],
+  },
 ];
+
+function getSectionKeyForPage(page: SidebarPageId): string | null {
+  for (const section of SIDEBAR_SECTIONS) {
+    if (section.items.some((i) => i.id === page)) {
+      return section.key;
+    }
+  }
+  return null;
+}
+
+function getPageTitle(page: SidebarPageId): string {
+  if (page === 'dashboard') return 'Dashboard';
+  for (const section of SIDEBAR_SECTIONS) {
+    const found = section.items.find((i) => i.id === page);
+    if (found) return `${section.label} · ${found.label}`;
+  }
+  return 'Dashboard';
+}
 
 interface AppShellProps {
   user: AuthUser;
-  activeModule: ModuleId;
-  onSelectModule: (mod: ModuleId) => void;
+  activeModule: SidebarPageId;
+  onSelectModule: (mod: SidebarPageId) => void;
   onLogout: () => void;
   children: React.ReactNode;
 }
@@ -65,32 +224,152 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    staff: true,
+    classes: true,
+    students: true,
+    finance: true,
+    expenses: true,
+    reports: true,
+    academics: true,
+    users: true,
+  });
 
-  const visibleNav = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
-  const currentTitle = visibleNav.find((item) => item.id === activeModule)?.label ?? 'Dashboard';
+  const visibleSections = SIDEBAR_SECTIONS.filter((s) => s.roles.includes(user.role)).map((s) => ({
+    ...s,
+    items: s.items.filter((i) => !i.roles || i.roles.includes(user.role)),
+  }));
 
-  const handleNavClick = (id: ModuleId) => {
+  const currentTitle = getPageTitle(activeModule);
+  const activeSectionKey = getSectionKeyForPage(activeModule);
+
+  const toggleSection = (key: string) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleNavClick = (id: SidebarPageId) => {
+    const secKey = getSectionKeyForPage(id);
+    if (secKey) {
+      setOpenSections((prev) => ({ ...prev, [secKey]: true }));
+    }
     onSelectModule(id);
     setMobileOpen(false);
   };
+
+  const renderNavContent = (isCollapsed: boolean) => (
+    <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1.5">
+      {/* MAIN MENU / Dashboard */}
+      <button
+        type="button"
+        onClick={() => handleNavClick('dashboard')}
+        title={isCollapsed ? 'MAIN MENU' : undefined}
+        className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-bold uppercase tracking-wide transition-colors cursor-pointer ${
+          activeModule === 'dashboard'
+            ? 'bg-white/20 text-white'
+            : 'bg-white/10 text-white hover:bg-white/20'
+        }`}
+      >
+        <LayoutDashboard className="w-4 h-4 shrink-0" />
+        {!isCollapsed && <span>MAIN MENU</span>}
+      </button>
+
+      {/* Grouped Accordion Sections */}
+      {visibleSections.map((section) => {
+        const Icon = section.icon;
+        const isSectionOpen = openSections[section.key] ?? activeSectionKey === section.key;
+
+        if (isCollapsed) {
+          const firstItem = section.items[0];
+          if (!firstItem) return null;
+          return (
+            <button
+              key={section.key}
+              type="button"
+              onClick={() => handleNavClick(firstItem.id)}
+              title={section.label}
+              className={`w-full flex items-center justify-center rounded-md py-2.5 transition-colors cursor-pointer ${
+                activeSectionKey === section.key
+                  ? 'bg-[#16803C] text-white'
+                  : 'text-white/90 hover:bg-white/10'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+            </button>
+          );
+        }
+
+        return (
+          <div key={section.key} className="pt-1">
+            <button
+              type="button"
+              onClick={() => toggleSection(section.key)}
+              className="w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-sm font-bold text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Icon className="w-4 h-4 shrink-0 text-blue-100" />
+                <span className="truncate">{section.label}</span>
+              </span>
+              {isSectionOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0 text-blue-100" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-blue-100" />
+              )}
+            </button>
+
+            {isSectionOpen && (
+              <div className="mt-0.5 space-y-0.5 pl-2">
+                {section.items.map((item, idx) => {
+                  const isActive = activeModule === item.id;
+                  const showHeader =
+                    item.sectionHeader &&
+                    (idx === 0 || section.items[idx - 1]?.sectionHeader !== item.sectionHeader);
+
+                  return (
+                    <React.Fragment key={item.id}>
+                      {showHeader && (
+                        <p className="px-3 pt-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-blue-100/80">
+                          {item.sectionHeader}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleNavClick(item.id)}
+                        className={`w-full text-left rounded-md px-4 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#16803C] text-white font-semibold shadow-xs'
+                            : 'text-white/90 hover:bg-white/15 hover:text-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-[#EEF2F6] text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Persistent Collapsible Blue Left Sidebar */}
       <aside
-        className={`no-print hidden lg:flex flex-col shrink-0 bg-[#0B63CE] text-white transition-all duration-200 ${
-          collapsed ? 'w-[76px]' : 'w-60'
+        className={`no-print hidden lg:flex flex-col shrink-0 bg-[#0B63CE] text-white transition-all duration-200 max-h-screen sticky top-0 ${
+          collapsed ? 'w-[72px]' : 'w-60'
         }`}
       >
-        <div className="h-16 px-4 border-b border-white/15 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             {!collapsed && (
               <>
                 <span className="font-display font-extrabold text-base tracking-tight text-white whitespace-nowrap truncate">
                   HANNA SMS
                 </span>
-                <span className="text-[11px] font-bold uppercase text-emerald-100 whitespace-nowrap">
-                  · {user.role}
+                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-[#0B63CE] whitespace-nowrap">
+                  {user.role}
                 </span>
               </>
             )}
@@ -105,40 +384,13 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Primary Navigation">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeModule === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavClick(item.id)}
-                title={collapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-white/20 text-white'
-                    : 'text-white/90 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0 text-white" />
-                {!collapsed && <span className="whitespace-nowrap truncate">{item.label}</span>}
-              </button>
-            );
-          })}
-        </nav>
+        {renderNavContent(collapsed)}
 
-        <div className="p-3 border-t border-white/15">
-          {!collapsed && (
-            <div className="px-3 py-2 mb-1 text-xs text-white/80">
-              <p className="font-semibold text-white truncate">{user.full_name}</p>
-              <p className="uppercase tracking-wide text-[11px] text-blue-100 truncate">{user.role}</p>
-            </div>
-          )}
+        <div className="p-2.5 border-t border-white/15 shrink-0">
           <button
             type="button"
             onClick={onLogout}
-            className="w-full flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium text-white/90 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+            className="w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-semibold text-white/90 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4 shrink-0" />
             {!collapsed && <span className="whitespace-nowrap">Logout</span>}
@@ -155,12 +407,15 @@ export const AppShell: React.FC<AppShellProps> = ({
             aria-hidden="true"
           />
           <aside className="relative z-10 w-72 max-w-[85vw] bg-[#0B63CE] text-white h-full flex flex-col">
-            <div className="h-16 px-4 border-b border-white/15 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
+            <div className="h-16 px-4 border-b border-white/15 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
                 <div className="bg-white rounded p-0.5">
                   <SchoolCrest className="w-8 h-7" />
                 </div>
                 <span className="font-display font-extrabold text-base text-white">HANNA SMS</span>
+                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-[#0B63CE]">
+                  {user.role}
+                </span>
               </div>
               <button
                 type="button"
@@ -171,34 +426,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {visibleNav.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeModule === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavClick(item.id)}
-                    className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-3 text-sm font-semibold min-h-[44px] cursor-pointer ${
-                      isActive ? 'bg-white/20 text-white' : 'text-white/90 hover:bg-white/10'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="p-3 border-t border-white/15">
-              <div className="px-3 py-2 text-xs text-blue-100 mb-1">
-                <p className="font-semibold text-white">{user.full_name}</p>
-                <p className="uppercase">{user.role}</p>
-              </div>
+
+            {renderNavContent(false)}
+
+            <div className="p-3 border-t border-white/15 shrink-0">
               <button
                 type="button"
                 onClick={onLogout}
-                className="w-full flex items-center gap-3 rounded-lg px-3.5 py-3 text-sm font-semibold text-white bg-red-500 hover:bg-red-600 min-h-[44px] cursor-pointer"
+                className="w-full flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-semibold text-white bg-red-500 hover:bg-red-600 min-h-[44px] cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Logout</span>
@@ -233,7 +468,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <PWAInstallButton variant="header" />
             <span className="hidden sm:inline text-sm font-medium text-white whitespace-nowrap">
               {user.username} ({user.role})
             </span>

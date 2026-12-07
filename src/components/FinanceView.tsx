@@ -8,11 +8,13 @@ import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
 interface FinanceViewProps {
+  initialTab?: 'payments' | 'balances';
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
 }
 
 export const FinanceView: React.FC<FinanceViewProps> = ({
+  initialTab = 'payments',
   openCreateOnMount = false,
   onConsumeQuickAction,
 }) => {
@@ -26,7 +28,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
-  const [activeTab, setActiveTab] = useState<'payments' | 'balances'>('payments');
+  const [activeTab, setActiveTab] = useState<'payments' | 'balances'>(initialTab);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<FinancePayment | null>(null);
@@ -69,6 +71,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       setLoading(false);
     }
   }, [search, classFilter, methodFilter]);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     void loadData();
@@ -544,7 +550,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       <Modal
         open={Boolean(receiptPreview)}
         title="Official School Payment Receipt"
-        subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja"
+        subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja Uganda"
         onClose={() => setReceiptPreview(null)}
         maxWidthClass="max-w-3xl"
         printable
@@ -600,7 +606,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       HANNA ISLAMIC PRIMARY SCHOOL
                     </h3>
                     <p className="text-xs font-medium text-slate-600 uppercase tracking-wide mt-0.5">
-                      P.O BOX 1, BUTALEJA
+                      P.O BOX 1, BUTALEJA UGANDA
                     </p>
                     <div className="mt-2.5 inline-block rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
                       OFFICIAL SCHOOL PAYMENT RECEIPT

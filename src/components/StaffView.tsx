@@ -18,6 +18,8 @@ import { SchoolCrest } from './SchoolCrest.tsx';
 
 interface StaffViewProps {
   user: AuthUser;
+  openCreateOnMount?: boolean;
+  onConsumeQuickAction?: () => void;
 }
 
 const AuthPhoto: React.FC<{
@@ -74,7 +76,11 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-export const StaffView: React.FC<StaffViewProps> = ({ user }) => {
+export const StaffView: React.FC<StaffViewProps> = ({
+  user,
+  openCreateOnMount = false,
+  onConsumeQuickAction,
+}) => {
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +169,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ user }) => {
     };
   }, [viewingStaff]);
 
-  const openCreate = () => {
+  const openCreate = useCallback(() => {
     setEditing(null);
     setStaffId(`STF-${String(staff.length + 1).padStart(3, '0')}`);
     setFullName('');
@@ -178,7 +184,14 @@ export const StaffView: React.FC<StaffViewProps> = ({ user }) => {
     setStatus('Active');
     setFormError(null);
     setModalOpen(true);
-  };
+  }, [staff.length]);
+
+  useEffect(() => {
+    if (openCreateOnMount && isAdmin) {
+      openCreate();
+      onConsumeQuickAction?.();
+    }
+  }, [openCreateOnMount, isAdmin, openCreate, onConsumeQuickAction]);
 
   const openEdit = (st: StaffMember) => {
     setEditing(st);
@@ -781,7 +794,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ user }) => {
       <Modal
         open={Boolean(idCardStaff)}
         title="Staff Identity Card"
-        subtitle="Hanna Islamic Primary School · Kampala, Uganda"
+        subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda"
         onClose={() => setIdCardStaff(null)}
       >
         {idCardStaff && (

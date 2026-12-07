@@ -76,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body class="auth-body">
   <main class="auth-card">
     <h1>HANNA SMS</h1>
-    <p class="subtitle">Hanna Primary School · Kampala, Uganda</p>
+    <p class="subtitle">Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda</p>
     <?php if ($error !== ''): ?>
       <div class="alert-error"><?= h($error) ?></div>
     <?php endif; ?>

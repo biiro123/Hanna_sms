@@ -1,30 +1,69 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  CheckCircle2,
+  Download,
+  FileText,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { calculatePleResults } from '../shared/grading.ts';
-import type { AcademicMark, SchoolClass, Student } from '../shared/types.ts';
+import type {
+  AcademicMark,
+  SchoolClass,
+  StaffMember,
+  Student,
+  SubjectAssignment,
+  SubjectItem,
+} from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
-import { SchoolCrest } from './SchoolCrest.tsx';
+import { SchoolReportHeader } from './SchoolReportHeader.tsx';
+
+export type AcademicsMode =
+  | 'add-subject'
+  | 'assign-subject'
+  | 'manage-subjects'
+  | 'enter-marks'
+  | 'view-marks'
+  | 'results-marks'
+  | 'p7-marklist'
+  | 'others-marklist'
+  | 'manage-marks'
+  | 'promote'
+  | 'export-marks';
 
 interface AcademicsViewProps {
+  initialMode?: AcademicsMode;
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
 }
 
 export const AcademicsView: React.FC<AcademicsViewProps> = ({
+  initialMode = 'p7-marklist',
   openCreateOnMount = false,
   onConsumeQuickAction,
 }) => {
+  const [mode, setMode] = useState<AcademicsMode>(initialMode);
   const [marks, setMarks] = useState<AcademicMark[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [assignments, setAssignments] = useState<SubjectAssignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [viewMode, setViewMode] = useState<'p7_marklist' | 'all_exams'>('p7_marklist');
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('');
 
+  // Mark entry / edit modal & inline form
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AcademicMark | null>(null);
   const [saving, setSaving] = useState(false);
@@ -38,38 +77,85 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
   const [scienceScore, setScienceScore] = useState('84');
   const [sstScore, setSstScore] = useState('79');
 
+  // Subject form
+  const [subCode, setSubCode] = useState('');
+  const [subName, setSubName] = useState('');
+  const [subIsCore, setSubIsCore] = useState(false);
+
+  // Subject assignment form
+  const [assignSubjectId, setAssignSubjectId] = useState('');
+  const [assignClassId, setAssignClassId] = useState('');
+  const [assignStaffId, setAssignStaffId] = useState('');
+
+  // Promote students form
+  const [fromClassId, setFromClassId] = useState('');
+  const [targetClassId, setTargetClassId] = useState('');
+  const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
+  const [promoting, setPromoting] = useState(false);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set('search', search.trim());
-      if (viewMode === 'p7_marklist') {
+      if (mode === 'p7-marklist') {
         params.set('p7_only', 'true');
       } else if (classFilter) {
         params.set('class_id', classFilter);
       }
 
-      const [marksRes, studRes, clsRes] = await Promise.all([
+      const [marksRes, studRes, clsRes, staffRes, subRes, assignRes] = await Promise.all([
         apiFetch<{ marks: AcademicMark[] }>(`/api/academics?${params.toString()}`),
         apiFetch<{ students: Student[] }>('/api/students?status=Active'),
         apiFetch<{ classes: SchoolClass[] }>('/api/classes'),
+        apiFetch<{ staff: StaffMember[] }>('/api/staff?status=Active'),
+        apiFetch<{ subjects: SubjectItem[] }>('/api/academics/subjects'),
+        apiFetch<{ assignments: SubjectAssignment[] }>('/api/academics/subject-assignments'),
       ]);
+
       setMarks(marksRes.marks);
       setStudents(studRes.students);
       setClasses(clsRes.classes);
+      setStaff(staffRes.staff);
+      setSubjects(subRes.subjects);
+      setAssignments(assignRes.assignments);
+
+      if (!studentId && studRes.students.length > 0) {
+        const p7 = studRes.students.find((s) => s.class_label.startsWith('P7')) ?? studRes.students[0];
+        setStudentId(String(p7.id));
+      }
+      if (!assignSubjectId && subRes.subjects.length > 0) {
+        setAssignSubjectId(String(subRes.subjects[0].id));
+      }
+      if (!assignClassId && clsRes.classes.length > 0) {
+        setAssignClassId(String(clsRes.classes[0].id));
+      }
+      if (!fromClassId && clsRes.classes.length > 0) {
+        const p6 = clsRes.classes.find((c) => c.class_name === 'P6') ?? clsRes.classes[0];
+        setFromClassId(String(p6.id));
+      }
+      if (!targetClassId && clsRes.classes.length > 1) {
+        const p7 = clsRes.classes.find((c) => c.class_name === 'P7') ?? clsRes.classes[clsRes.classes.length - 1];
+        setTargetClassId(String(p7.id));
+      }
+
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load academic records.');
     } finally {
       setLoading(false);
     }
-  }, [search, viewMode, classFilter]);
+  }, [search, mode, classFilter, studentId, assignSubjectId, assignClassId, fromClassId, targetClassId]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  const openCreate = useCallback(() => {
+  const openCreateModal = useCallback(() => {
     setEditing(null);
     const p7Student = students.find((s) => s.class_label.startsWith('P7')) ?? students[0];
     setStudentId(p7Student ? String(p7Student.id) : '');
@@ -85,10 +171,10 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
 
   useEffect(() => {
     if (openCreateOnMount && students.length > 0) {
-      openCreate();
+      setMode('enter-marks');
       onConsumeQuickAction?.();
     }
-  }, [openCreateOnMount, students.length, openCreate, onConsumeQuickAction]);
+  }, [openCreateOnMount, students.length, onConsumeQuickAction]);
 
   const openEdit = (m: AcademicMark) => {
     setEditing(m);
@@ -103,9 +189,10 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     setModalOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSaveMark = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSuccessMsg(null);
     setSaving(true);
     try {
       const payload = {
@@ -122,11 +209,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
           method: 'PUT',
           body: JSON.stringify(payload),
         });
+        setSuccessMsg('Exam marks updated successfully.');
       } else {
         await apiFetch('/api/academics', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        setSuccessMsg('Exam marks saved successfully.');
       }
       setModalOpen(false);
       await loadData();
@@ -137,7 +226,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     }
   };
 
-  const handleDelete = async (m: AcademicMark) => {
+  const handleDeleteMark = async (m: AcademicMark) => {
     if (!window.confirm(`Remove ${m.exam_name} marks for ${m.student_name}?`)) return;
     try {
       await apiFetch(`/api/academics/${m.id}`, { method: 'DELETE' });
@@ -146,6 +235,100 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to delete marks.');
     }
   };
+
+  const handleAddSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/academics/subjects', {
+        method: 'POST',
+        body: JSON.stringify({ code: subCode, name: subName, is_ple_core: subIsCore, status: 'Active' }),
+      });
+      setSubCode('');
+      setSubName('');
+      setSubIsCore(false);
+      setSuccessMsg('Subject added to school curriculum.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add subject.');
+    }
+  };
+
+  const handleDeleteSubject = async (id: number) => {
+    if (!window.confirm('Delete this subject?')) return;
+    try {
+      await apiFetch(`/api/academics/subjects/${id}`, { method: 'DELETE' });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete subject.');
+    }
+  };
+
+  const handleAssignSubject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/academics/subject-assignments', {
+        method: 'POST',
+        body: JSON.stringify({
+          subject_id: Number(assignSubjectId),
+          class_id: Number(assignClassId),
+          staff_id: assignStaffId ? Number(assignStaffId) : null,
+        }),
+      });
+      setSuccessMsg('Subject assigned to class teacher.');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to assign subject.');
+    }
+  };
+
+  const handleDeleteAssignment = async (id: number) => {
+    try {
+      await apiFetch(`/api/academics/subject-assignments/${id}`, { method: 'DELETE' });
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove assignment.');
+    }
+  };
+
+  const promotableStudents = students.filter((s) => String(s.class_id) === fromClassId);
+
+  const toggleStudentSelection = (id: number) => {
+    setSelectedStudentIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handlePromoteStudents = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedStudentIds.length === 0) {
+      setError('Select at least one student to promote.');
+      return;
+    }
+    setPromoting(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await apiFetch<{ promoted_count: number; target_class: string }>('/api/academics/promote', {
+        method: 'POST',
+        body: JSON.stringify({
+          student_ids: selectedStudentIds,
+          target_class_id: Number(targetClassId),
+        }),
+      });
+      setSelectedStudentIds([]);
+      setSuccessMsg(`Promoted ${res.promoted_count} student(s) to ${res.target_class}.`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to promote students.');
+    } finally {
+      setPromoting(false);
+    }
+  };
+
+  const displayMarks =
+    mode === 'others-marklist' ? marks.filter((m) => !m.class_label.startsWith('P7')) : marks;
 
   const exportCsv = () => {
     const headers = [
@@ -166,7 +349,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
       'Aggregate',
       'Division',
     ];
-    const rows = marks.map((m, idx) => [
+    const rows = displayMarks.map((m, idx) => [
       idx + 1,
       m.admission_number,
       `"${m.student_name}"`,
@@ -189,7 +372,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = viewMode === 'p7_marklist' ? 'hanna_sms_p7_marklist.csv' : 'hanna_sms_exam_marks.csv';
+    link.download = mode === 'p7-marklist' ? 'hanna_sms_p7_marklist.csv' : 'hanna_sms_exam_marks.csv';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -202,274 +385,742 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
   );
 
   const divCounts = {
-    div1: marks.filter((m) => m.division === 'Division 1').length,
-    div2: marks.filter((m) => m.division === 'Division 2').length,
-    div3: marks.filter((m) => m.division === 'Division 3').length,
-    div4u: marks.filter((m) => m.division === 'Division 4' || m.division === 'Division U').length,
+    div1: displayMarks.filter((m) => m.division === 'Division 1').length,
+    div2: displayMarks.filter((m) => m.division === 'Division 2').length,
+    div3: displayMarks.filter((m) => m.division === 'Division 3').length,
+    div4u: displayMarks.filter((m) => m.division === 'Division 4' || m.division === 'Division U').length,
   };
+
+  const isSubjectsView = mode === 'add-subject' || mode === 'manage-subjects';
+  const isAssignView = mode === 'assign-subject';
+  const isPromoteView = mode === 'promote';
+  const isMarksTableView = !isSubjectsView && !isAssignView && !isPromoteView;
+
+  const markSheetTitle =
+    mode === 'p7-marklist'
+      ? 'PRIMARY SEVEN (P7) UNEB PLE MARK LIST · TERM 2, 2026'
+      : mode === 'others-marklist'
+        ? 'CLASS MARK LIST (NURSERY – P6) · TERM 2, 2026'
+        : mode === 'results-marks'
+          ? 'ACADEMIC RESULTS SUMMARY · TERM 2, 2026'
+          : 'ACADEMIC EXAMINATION BROADSHEET · TERM 2, 2026';
 
   return (
     <div className="space-y-5">
+      {/* Header & Actions */}
       <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
             Academics & P7 UNEB Mark Lists
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Automated 9-point PLE grading (D1 – F9), Aggregates (4 – 36), and Division placement
+            Subjects, class assignments, 9-point PLE grading (D1 – F9), mark lists, and student promotion
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={exportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#16A34A] hover:bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <span>Export Excel</span>
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#EF4444] hover:bg-red-600 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Export PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Print Mark List</span>
+            <span>Print</span>
           </button>
           <button
             type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Enter Exam Marks</span>
+            <span>Enter Marks</span>
           </button>
         </div>
       </div>
 
-      {/* Mode Switch & Filters */}
-      <div className="no-print rounded-xl border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0 self-start">
+      {/* Quick Sub-module Switcher */}
+      <div className="no-print flex flex-wrap gap-1 p-1 bg-white border border-slate-200 rounded-xl">
+        {(
+          [
+            { id: 'add-subject', label: 'Add Subject' },
+            { id: 'assign-subject', label: 'Assign Subject' },
+            { id: 'manage-subjects', label: 'Manage Subjects' },
+            { id: 'enter-marks', label: 'Enter Marks' },
+            { id: 'view-marks', label: 'View Marks' },
+            { id: 'results-marks', label: 'Results Marks' },
+            { id: 'p7-marklist', label: 'Class Mark List P7' },
+            { id: 'others-marklist', label: 'Class Mark List Others' },
+            { id: 'manage-marks', label: 'Manage Marks' },
+            { id: 'promote', label: 'Promote Students' },
+            { id: 'export-marks', label: 'Export Marks' },
+          ] as const
+        ).map((tab) => (
           <button
+            key={tab.id}
             type="button"
-            onClick={() => setViewMode('p7_marklist')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === 'p7_marklist' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            onClick={() => {
+              setSuccessMsg(null);
+              setError(null);
+              setMode(tab.id);
+            }}
+            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+              mode === tab.id ? 'bg-[#16803C] text-white' : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            P7 UNEB Mark List
+            {tab.label}
           </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('all_exams')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === 'all_exams' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            All Class Exams
-          </button>
-        </div>
-
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search candidate name or admission no..."
-              className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
-            />
-          </div>
-          {viewMode === 'all_exams' && (
-            <select
-              aria-label="Filter by class"
-              value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
-            >
-              <option value="">All Classes</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.full_label}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      </div>
-
-      {/* Division Summary Strip */}
-      <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs text-slate-500">Division 1 (Agg 4–12)</p>
-          <p className="font-mono text-xl font-bold text-emerald-700 tabular-nums">{divCounts.div1}</p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs text-slate-500">Division 2 (Agg 13–23)</p>
-          <p className="font-mono text-xl font-bold text-blue-700 tabular-nums">{divCounts.div2}</p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs text-slate-500">Division 3 (Agg 24–29)</p>
-          <p className="font-mono text-xl font-bold text-amber-700 tabular-nums">{divCounts.div3}</p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs text-slate-500">Division 4 & U</p>
-          <p className="font-mono text-xl font-bold text-slate-700 tabular-nums">{divCounts.div4u}</p>
-        </div>
+        ))}
       </div>
 
       {error && (
         <div className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
       )}
-
-      {/* Printable Official Broadsheet Container */}
-      <div className="print-container rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="hidden print-only px-6 py-4 border-b border-slate-300 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <SchoolCrest className="w-12 h-12" />
-            <div>
-              <h1 className="font-display text-lg font-bold text-slate-900">HANNA PRIMARY SCHOOL — KAMPALA</h1>
-              <p className="text-xs text-slate-600">
-                {viewMode === 'p7_marklist'
-                  ? 'PRIMARY SEVEN (P7) UNEB PLE MOCK MARK LIST · TERM 2, 2026'
-                  : 'ACADEMIC EXAMINATION BROADSHEET · TERM 2, 2026'}
-              </p>
-            </div>
-          </div>
-          <p className="font-mono text-xs text-slate-600">Candidates: {marks.length}</p>
+      {successMsg && (
+        <div className="no-print rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
-                <th className="py-3 px-3">Pos</th>
-                <th className="py-3 px-4">Candidate</th>
-                <th className="py-3 px-3">Class</th>
-                <th className="py-3 px-3 text-right">English</th>
-                <th className="py-3 px-3 text-right">Maths</th>
-                <th className="py-3 px-3 text-right">Science</th>
-                <th className="py-3 px-3 text-right">SST</th>
-                <th className="py-3 px-3 text-right">Total</th>
-                <th className="py-3 px-3 text-right">Agg.</th>
-                <th className="py-3 px-4">Division</th>
-                <th className="no-print py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan={11} className="py-10 text-center text-sm text-slate-500">
-                    Loading examination mark sheet...
-                  </td>
-                </tr>
-              ) : marks.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="py-10 text-center text-sm text-slate-500">
-                    No exam marks recorded for this filter.
-                  </td>
-                </tr>
-              ) : (
-                marks.map((m, index) => (
-                  <tr key={m.id} className="hover:bg-slate-50/80">
-                    <td className="py-3 px-3 font-mono text-xs font-bold text-slate-700 tabular-nums">
-                      #{index + 1}
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900">{m.student_name}</p>
-                      <p className="font-mono text-xs text-slate-500">
-                        {m.admission_number} · {m.exam_name}
-                      </p>
-                    </td>
-                    <td className="py-3 px-3 text-xs text-slate-700 whitespace-nowrap">{m.class_label}</td>
-                    <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                      <span className="font-semibold text-slate-900">{m.english_score}</span>{' '}
-                      <span className="text-slate-500">({m.english_grade})</span>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                      <span className="font-semibold text-slate-900">{m.math_score}</span>{' '}
-                      <span className="text-slate-500">({m.math_grade})</span>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                      <span className="font-semibold text-slate-900">{m.science_score}</span>{' '}
-                      <span className="text-slate-500">({m.science_grade})</span>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                      <span className="font-semibold text-slate-900">{m.sst_score}</span>{' '}
-                      <span className="text-slate-500">({m.sst_grade})</span>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                      {m.total_marks}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold text-blue-700 tabular-nums">
-                      {m.aggregate_score}
-                    </td>
-                    <td className="py-3 px-4 text-xs font-bold whitespace-nowrap">
-                      <span
-                        className={
-                          m.division === 'Division 1'
-                            ? 'text-emerald-700'
-                            : m.division === 'Division 2'
-                              ? 'text-blue-700'
-                              : m.division === 'Division 3'
-                                ? 'text-amber-700'
-                                : 'text-red-700'
-                        }
-                      >
-                        {m.division}
-                      </span>
-                    </td>
-                    <td className="no-print py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
+      {/* SUBJECTS MANAGEMENT (add-subject & manage-subjects) */}
+      {isSubjectsView && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleAddSubject} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <h3 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#0B63CE]" />
+              <span>Add School Subject</span>
+            </h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Subject Code</label>
+              <input
+                type="text"
+                required
+                value={subCode}
+                onChange={(e) => setSubCode(e.target.value)}
+                placeholder="e.g. IRE"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono uppercase focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Subject Name</label>
+              <input
+                type="text"
+                required
+                value={subName}
+                onChange={(e) => setSubName(e.target.value)}
+                placeholder="e.g. Islamic Religious Education"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={subIsCore}
+                onChange={(e) => setSubIsCore(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              <span>UNEB PLE Core Subject</span>
+            </label>
+            <button
+              type="submit"
+              className="w-full rounded-lg bg-[#0B63CE] hover:bg-blue-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+            >
+              Add Subject
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-[#0B63CE] text-xs font-semibold text-white">
+                    <th className="py-3 px-4">Code</th>
+                    <th className="py-3 px-4">Subject Name</th>
+                    <th className="py-3 px-4">PLE Core</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {subjects.map((sub) => (
+                    <tr key={sub.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 px-4 font-mono text-xs font-bold text-[#0B63CE]">{sub.code}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-900">{sub.name}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600">{sub.is_ple_core ? 'Yes (UNEB)' : 'Elective'}</td>
+                      <td className="py-3 px-4 text-xs font-semibold text-emerald-700">{sub.status}</td>
+                      <td className="py-3 px-4 text-right">
                         <button
                           type="button"
-                          onClick={() => openEdit(m)}
-                          title="Edit Marks"
-                          className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(m)}
-                          title="Delete Marks"
-                          className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                          onClick={() => void handleDeleteSubject(sub.id)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                          title="Delete subject"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ASSIGN SUBJECT TO CLASS & TEACHER */}
+      {isAssignView && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleAssignSubject} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <h3 className="font-display text-base font-bold text-slate-900">Assign Subject to Class & Teacher</h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Subject</label>
+              <select
+                required
+                value={assignSubjectId}
+                onChange={(e) => setAssignSubjectId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Class / Stream</label>
+              <select
+                required
+                value={assignClassId}
+                onChange={(e) => setAssignClassId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Teacher</label>
+              <select
+                value={assignStaffId}
+                onChange={(e) => setAssignStaffId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="">-- Select Teacher --</option>
+                {staff.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.full_name} ({st.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="w-full rounded-lg bg-[#0B63CE] hover:bg-blue-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+            >
+              Save Assignment
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-[#0B63CE] text-xs font-semibold text-white">
+                    <th className="py-3 px-4">Class</th>
+                    <th className="py-3 px-4">Subject</th>
+                    <th className="py-3 px-4">Assigned Teacher</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {assignments.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-slate-500">
+                        No subject assignments yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    assignments.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-4 font-semibold text-slate-900">{a.class_label}</td>
+                        <td className="py-3 px-4 text-slate-800">
+                          {a.subject_name}{' '}
+                          <span className="font-mono text-xs text-slate-500">({a.subject_code})</span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-700">{a.teacher_name ?? 'Unassigned'}</td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteAssignment(a.id)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                            title="Remove assignment"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PROMOTE STUDENTS */}
+      {isPromoteView && (
+        <form onSubmit={handlePromoteStudents} className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+            <div>
+              <h3 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                <UserCheck className="w-5 h-5 text-[#16803C]" />
+                <span>Promote Students to Next Class</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Move selected pupils to the next academic class and automatically recalculate termly fee balances.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={promoting || selectedStudentIds.length === 0}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#16803C] hover:bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 cursor-pointer"
+            >
+              <span>{promoting ? 'Promoting...' : `Promote Selected (${selectedStudentIds.length})`}</span>
+              <ArrowUpRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Current Class (From)</label>
+              <select
+                value={fromClassId}
+                onChange={(e) => {
+                  setFromClassId(e.target.value);
+                  setSelectedStudentIds([]);
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_label} ({c.student_count} pupils)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Target Class (Promote To)</label>
+              <select
+                value={targetClassId}
+                onChange={(e) => setTargetClassId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
+                  <th className="py-2.5 px-4 w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all students"
+                      checked={
+                        promotableStudents.length > 0 &&
+                        promotableStudents.every((s) => selectedStudentIds.includes(s.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedStudentIds(promotableStudents.map((s) => s.id));
+                        } else {
+                          setSelectedStudentIds([]);
+                        }
+                      }}
+                    />
+                  </th>
+                  <th className="py-2.5 px-4">Admission No.</th>
+                  <th className="py-2.5 px-4">Student Name</th>
+                  <th className="py-2.5 px-4">Gender</th>
+                  <th className="py-2.5 px-4">Current Class</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {promotableStudents.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-500">
+                      No active students in this class.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                ) : (
+                  promotableStudents.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-4">
+                        <input
+                          type="checkbox"
+                          checked={selectedStudentIds.includes(s.id)}
+                          onChange={() => toggleStudentSelection(s.id)}
+                        />
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-700">{s.admission_number}</td>
+                      <td className="py-2.5 px-4 font-semibold text-slate-900">{s.full_name}</td>
+                      <td className="py-2.5 px-4 text-slate-700">{s.gender}</td>
+                      <td className="py-2.5 px-4 text-slate-700">{s.class_label}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </form>
+      )}
 
-      {/* Grading Key Reference */}
-      <div className="no-print rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="font-semibold text-slate-800">UNEB PLE Grading Scale:</span>
-        <span>D1 (90–100)</span>
-        <span>D2 (80–89)</span>
-        <span>C3 (70–79)</span>
-        <span>C4 (60–69)</span>
-        <span>C5 (55–59)</span>
-        <span>C6 (50–54)</span>
-        <span>P7 (45–49)</span>
-        <span>P8 (40–44)</span>
-        <span>F9 (0–39)</span>
-      </div>
+      {/* INLINE ENTER MARKS CARD (when mode === 'enter-marks') */}
+      {mode === 'enter-marks' && (
+        <form onSubmit={handleSaveMark} className="no-print rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <h3 className="font-display text-base font-bold text-slate-900">Enter Student Exam Marks</h3>
+          {formError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
+          )}
 
-      {/* Exam Mark Entry Modal */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Student</label>
+              <select
+                required
+                value={studentId}
+                onChange={(e) => setStudentId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.full_name} ({s.admission_number} · {s.class_label})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Term / Year</label>
+              <select
+                value={termYear}
+                onChange={(e) => setTermYear(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="Term 1 2026">Term 1 2026</option>
+                <option value="Term 2 2026">Term 2 2026</option>
+                <option value="Term 3 2026">Term 3 2026</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Exam Name</label>
+              <input
+                type="text"
+                required
+                value={examName}
+                onChange={(e) => setExamName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                English ({livePreview.english_grade})
+              </label>
+              <input
+                type="number"
+                required
+                min={0}
+                max={100}
+                value={englishScore}
+                onChange={(e) => setEnglishScore(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Maths ({livePreview.math_grade})
+              </label>
+              <input
+                type="number"
+                required
+                min={0}
+                max={100}
+                value={mathScore}
+                onChange={(e) => setMathScore(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Science ({livePreview.science_grade})
+              </label>
+              <input
+                type="number"
+                required
+                min={0}
+                max={100}
+                value={scienceScore}
+                onChange={(e) => setScienceScore(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                SST ({livePreview.sst_grade})
+              </label>
+              <input
+                type="number"
+                required
+                min={0}
+                max={100}
+                value={sstScore}
+                onChange={(e) => setSstScore(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-6">
+              <div>
+                <span className="text-xs text-slate-500 mr-1.5">Total:</span>
+                <span className="font-mono font-semibold text-slate-900">{livePreview.total_marks} / 400</span>
+              </div>
+              <div>
+                <span className="text-xs text-slate-500 mr-1.5">Aggregate:</span>
+                <span className="font-mono font-bold text-blue-700">{livePreview.aggregate_score}</span>
+              </div>
+              <div>
+                <span className="text-xs text-slate-500 mr-1.5">Division:</span>
+                <span className="font-semibold text-emerald-700">{livePreview.division}</span>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-[#0B63CE] hover:bg-blue-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Exam Marks'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* MARKS TABLE & PRINTABLE MARK LIST VIEWS */}
+      {isMarksTableView && (
+        <>
+          <div className="no-print rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search candidate name or admission no..."
+                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            {mode !== 'p7-marklist' && (
+              <select
+                aria-label="Filter by class"
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="">All Classes</option>
+                {classes
+                  .filter((c) => (mode === 'others-marklist' ? c.class_name !== 'P7' : true))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_label}
+                    </option>
+                  ))}
+              </select>
+            )}
+          </div>
+
+          {/* Division Summary Strip */}
+          <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-500">Division 1 (Agg 4–12)</p>
+              <p className="font-mono text-xl font-bold text-emerald-700 tabular-nums">{divCounts.div1}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-500">Division 2 (Agg 13–23)</p>
+              <p className="font-mono text-xl font-bold text-blue-700 tabular-nums">{divCounts.div2}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-500">Division 3 (Agg 24–29)</p>
+              <p className="font-mono text-xl font-bold text-amber-700 tabular-nums">{divCounts.div3}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <p className="text-xs text-slate-500">Division 4 & U</p>
+              <p className="font-mono text-xl font-bold text-slate-700 tabular-nums">{divCounts.div4u}</p>
+            </div>
+          </div>
+
+          <div className="print-container rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <SchoolReportHeader title={markSheetTitle} subtitle={`Candidates: ${displayMarks.length}`} />
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
+                    <th className="py-3 px-3">Pos</th>
+                    <th className="py-3 px-4">Candidate</th>
+                    <th className="py-3 px-3">Class</th>
+                    <th className="py-3 px-3 text-right">English</th>
+                    <th className="py-3 px-3 text-right">Maths</th>
+                    <th className="py-3 px-3 text-right">Science</th>
+                    <th className="py-3 px-3 text-right">SST</th>
+                    <th className="py-3 px-3 text-right">Total</th>
+                    <th className="py-3 px-3 text-right">Agg.</th>
+                    <th className="py-3 px-4">Division</th>
+                    <th className="no-print py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={11} className="py-10 text-center text-sm text-slate-500">
+                        Loading examination mark sheet...
+                      </td>
+                    </tr>
+                  ) : displayMarks.length === 0 ? (
+                    <tr>
+                      <td colSpan={11} className="py-10 text-center text-sm text-slate-500">
+                        No exam marks recorded for this filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    displayMarks.map((m, index) => (
+                      <tr key={m.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-3 font-mono text-xs font-bold text-slate-700 tabular-nums">
+                          #{index + 1}
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-slate-900">{m.student_name}</p>
+                          <p className="font-mono text-xs text-slate-500">
+                            {m.admission_number} · {m.exam_name}
+                          </p>
+                        </td>
+                        <td className="py-3 px-3 text-xs text-slate-700 whitespace-nowrap">{m.class_label}</td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          <span className="font-semibold text-slate-900">{m.english_score}</span>{' '}
+                          <span className="text-slate-500">({m.english_grade})</span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          <span className="font-semibold text-slate-900">{m.math_score}</span>{' '}
+                          <span className="text-slate-500">({m.math_grade})</span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          <span className="font-semibold text-slate-900">{m.science_score}</span>{' '}
+                          <span className="text-slate-500">({m.science_grade})</span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          <span className="font-semibold text-slate-900">{m.sst_score}</span>{' '}
+                          <span className="text-slate-500">({m.sst_grade})</span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                          {m.total_marks}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-bold text-blue-700 tabular-nums">
+                          {m.aggregate_score}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-bold whitespace-nowrap">
+                          <span
+                            className={
+                              m.division === 'Division 1'
+                                ? 'text-emerald-700'
+                                : m.division === 'Division 2'
+                                  ? 'text-blue-700'
+                                  : m.division === 'Division 3'
+                                    ? 'text-amber-700'
+                                    : 'text-red-700'
+                            }
+                          >
+                            {m.division}
+                          </span>
+                        </td>
+                        <td className="no-print py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(m)}
+                              title="Edit Marks"
+                              className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteMark(m)}
+                              title="Delete Marks"
+                              className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="no-print rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="font-semibold text-slate-800">UNEB PLE Grading Scale:</span>
+            <span>D1 (90–100)</span>
+            <span>D2 (80–89)</span>
+            <span>C3 (70–79)</span>
+            <span>C4 (60–69)</span>
+            <span>C5 (55–59)</span>
+            <span>C6 (50–54)</span>
+            <span>P7 (45–49)</span>
+            <span>P8 (40–44)</span>
+            <span>F9 (0–39)</span>
+          </div>
+        </>
+      )}
+
+      {/* Modal for Enter/Edit Exam Marks */}
       <Modal
         open={modalOpen}
         title={editing ? `Update Marks — ${editing.student_name}` : 'Enter Student Exam Marks'}
         subtitle="Scores automatically compute UNEB 9-point grades, Aggregate, and Division."
         onClose={() => setModalOpen(false)}
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form onSubmit={handleSaveMark} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}

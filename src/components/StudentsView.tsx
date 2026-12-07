@@ -836,7 +836,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       <Modal
         open={Boolean(idCardStudent)}
         title="Student Identity Card"
-        subtitle="Hanna Islamic Primary School · Kampala, Uganda"
+        subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda"
         onClose={() => setIdCardStudent(null)}
       >
         {idCardStudent && (

@@ -86,7 +86,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 : 'School Operations Overview'}
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Term 2, 2026 · Hanna Primary School · Kampala, Uganda
+            Term 2, 2026 · Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda
           </p>
         </div>
 
@@ -231,7 +231,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('finance')}
+                onClick={() => onNavigate('finance-payments')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
               >
                 <span>View All</span>
@@ -288,7 +288,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('expenses')}
+                onClick={() => onNavigate('expenses-manage')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
               >
                 <span>View All</span>
@@ -349,7 +349,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {canEnterMarks && (
               <button
                 type="button"
-                onClick={() => onNavigate('academics')}
+                onClick={() => onNavigate('academics-p7-marklist')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
               >
                 <span>Open P7 Mark List</span>
@@ -414,7 +414,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('classes')}
+              onClick={() => onNavigate('classes-manage')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
             >
               <span>Classes</span>

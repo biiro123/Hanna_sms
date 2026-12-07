@@ -1,0 +1,778 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { apiFetch } from '../lib/api.ts';
+import { formatUgx } from '../shared/grading.ts';
+import type {
+  AcademicYear,
+  AuthUser,
+  FeeCategory,
+  FeeStructureItem,
+  SchoolClass,
+  SchoolTerm,
+  Student,
+} from '../shared/types.ts';
+
+export type FinanceSetupTab = 'academic-year' | 'categories' | 'terms' | 'structure' | 'assign';
+
+interface FinanceSetupViewProps {
+  user: AuthUser;
+  activeTab: FinanceSetupTab;
+  onSelectTab: (tab: FinanceSetupTab) => void;
+}
+
+export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
+  user,
+  activeTab,
+  onSelectTab,
+}) => {
+  const [years, setYears] = useState<AcademicYear[]>([]);
+  const [terms, setTerms] = useState<SchoolTerm[]>([]);
+  const [categories, setCategories] = useState<FeeCategory[]>([]);
+  const [structures, setStructures] = useState<FeeStructureItem[]>([]);
+  const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Academic Year form
+  const [yearName, setYearName] = useState('2027');
+  const [yearStatus, setYearStatus] = useState<'Active' | 'Inactive'>('Inactive');
+
+  // Terms form
+  const [termName, setTermName] = useState('Term 1');
+  const [termYear, setTermYear] = useState('2026');
+  const [startDate, setStartDate] = useState('2026-02-02');
+  const [endDate, setEndDate] = useState('2026-05-01');
+  const [termStatus, setTermStatus] = useState<'Active' | 'Inactive'>('Active');
+
+  // Fee Category form
+  const [catName, setCatName] = useState('');
+  const [catDesc, setCatDesc] = useState('');
+  const [catAmount, setCatAmount] = useState('50000');
+
+  // Fee Structure form
+  const [fsClassId, setFsClassId] = useState('');
+  const [fsCategoryId, setFsCategoryId] = useState('');
+  const [fsTermYear, setFsTermYear] = useState('Term 2 2026');
+  const [fsAmount, setFsAmount] = useState('450000');
+
+  // Assign Fees form
+  const [assignClassId, setAssignClassId] = useState('');
+  const [assignAmount, setAssignAmount] = useState('450000');
+  const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
+
+  const isAdmin = user.role === 'admin';
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [yRes, tRes, cRes, fsRes, clsRes, stuRes] = await Promise.all([
+        apiFetch<{ academicYears: AcademicYear[] }>('/api/finance/academic-years'),
+        apiFetch<{ terms: SchoolTerm[] }>('/api/finance/terms'),
+        apiFetch<{ categories: FeeCategory[] }>('/api/finance/fee-categories'),
+        apiFetch<{ structures: FeeStructureItem[] }>('/api/finance/fee-structures'),
+        apiFetch<{ classes: SchoolClass[] }>('/api/classes'),
+        apiFetch<{ students: Student[] }>('/api/students?status=Active'),
+      ]);
+      setYears(yRes.academicYears);
+      setTerms(tRes.terms);
+      setCategories(cRes.categories);
+      setStructures(fsRes.structures);
+      setClasses(clsRes.classes);
+      setStudents(stuRes.students);
+
+      if (!fsClassId && clsRes.classes[0]) setFsClassId(String(clsRes.classes[0].id));
+      if (!fsCategoryId && cRes.categories[0]) setFsCategoryId(String(cRes.categories[0].id));
+      if (!assignClassId && clsRes.classes[0]) {
+        setAssignClassId(String(clsRes.classes[0].id));
+        setAssignAmount(String(clsRes.classes[0].termly_tuition_fee));
+      }
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load finance configuration.');
+    } finally {
+      setLoading(false);
+    }
+  }, [fsClassId, fsCategoryId, assignClassId]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleAddYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/finance/academic-years', {
+        method: 'POST',
+        body: JSON.stringify({ year_name: yearName, status: yearStatus }),
+      });
+      setSuccessMsg(`Academic year ${yearName} saved.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save academic year.');
+    }
+  };
+
+  const toggleYearActive = async (y: AcademicYear) => {
+    try {
+      await apiFetch(`/api/finance/academic-years/${y.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ year_name: y.year_name, status: 'Active' }),
+      });
+      setSuccessMsg(`${y.year_name} is now the active academic year.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update year.');
+    }
+  };
+
+  const handleAddTerm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/finance/terms', {
+        method: 'POST',
+        body: JSON.stringify({
+          term_name: termName,
+          academic_year: termYear,
+          start_date: startDate,
+          end_date: endDate,
+          status: termStatus,
+        }),
+      });
+      setSuccessMsg(`${termName} ${termYear} saved.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save term.');
+    }
+  };
+
+  const activateTerm = async (t: SchoolTerm) => {
+    try {
+      await apiFetch(`/api/finance/terms/${t.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...t, status: 'Active' }),
+      });
+      setSuccessMsg(`${t.term_name} ${t.academic_year} set as active term.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to activate term.');
+    }
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/finance/fee-categories', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: catName,
+          description: catDesc,
+          default_amount: Number(catAmount),
+          status: 'Active',
+        }),
+      });
+      setCatName('');
+      setCatDesc('');
+      setSuccessMsg('Fee category added.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add fee category.');
+    }
+  };
+
+  const handleSaveStructure = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await apiFetch('/api/finance/fee-structures', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: Number(fsClassId),
+          fee_category_id: Number(fsCategoryId),
+          term_year: fsTermYear,
+          amount: Number(fsAmount),
+        }),
+      });
+      setSuccessMsg('Fee structure saved and class tuition balances synchronized.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save fee structure.');
+    }
+  };
+
+  const handleAssignFees = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await apiFetch<{ updated_count: number }>('/api/finance/assign-fees', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: Number(assignClassId),
+          termly_tuition_fee: Number(assignAmount),
+          student_ids: selectedStudentIds,
+        }),
+      });
+      setSuccessMsg(`Fees assigned and balances recalculated for ${res.updated_count} student(s).`);
+      setSelectedStudentIds([]);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to assign fees.');
+    }
+  };
+
+  const assignClassStudents = students.filter((s) => String(s.class_id) === assignClassId);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">Finance Setup & Fees</h2>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Academic years, terms, fee categories, class fee structures, and student fee assignment
+          </p>
+        </div>
+      </div>
+
+      {/* Sub-navigation bar */}
+      <div className="rounded-xl border border-slate-200 bg-white p-2 flex flex-wrap gap-1.5">
+        {(
+          [
+            ['academic-year', 'Academic Year'],
+            ['categories', 'Fee Categories'],
+            ['terms', 'Terms'],
+            ['structure', 'Fee Structure'],
+            ['assign', 'Assign Fees'],
+          ] as Array<[FinanceSetupTab, string]>
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSelectTab(id)}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              activeTab === id ? 'bg-[#0B63CE] text-white' : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
+      {successMsg && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          Loading finance setup...
+        </div>
+      ) : activeTab === 'academic-year' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleAddYear} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
+            <h3 className="font-display text-base font-bold text-slate-900">Add Academic Year</h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Academic Year</label>
+              <input
+                type="text"
+                required
+                value={yearName}
+                onChange={(e) => setYearName(e.target.value)}
+                placeholder="e.g. 2027"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
+              <select
+                value={yearStatus}
+                onChange={(e) => setYearStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Save Academic Year</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-blue-600 text-white text-xs font-semibold uppercase">
+                  <th className="py-3 px-4">Academic Year</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {years.map((y) => (
+                  <tr key={y.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-mono font-bold text-slate-900">{y.year_name}</td>
+                    <td className="py-3 px-4 text-xs font-semibold">
+                      <span className={y.status === 'Active' ? 'text-emerald-700' : 'text-slate-500'}>{y.status}</span>
+                    </td>
+                    <td className="py-3 px-4 text-right space-x-2">
+                      {y.status !== 'Active' && (
+                        <button
+                          type="button"
+                          onClick={() => void toggleYearActive(y)}
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Set Active
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/finance/academic-years/${y.id}`, { method: 'DELETE' });
+                            await loadAll();
+                          }}
+                          className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : activeTab === 'categories' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleAddCategory} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
+            <h3 className="font-display text-base font-bold text-slate-900">Add Fee Category</h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Category Name</label>
+              <input
+                type="text"
+                required
+                value={catName}
+                onChange={(e) => setCatName(e.target.value)}
+                placeholder="e.g. Library & ICT Fee"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Default Amount (UGX)</label>
+              <input
+                type="number"
+                required
+                min={0}
+                step={1000}
+                value={catAmount}
+                onChange={(e) => setCatAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Description</label>
+              <input
+                type="text"
+                value={catDesc}
+                onChange={(e) => setCatDesc(e.target.value)}
+                placeholder="Optional description"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Fee Category</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-blue-600 text-white text-xs font-semibold uppercase">
+                  <th className="py-3 px-4">Category Name</th>
+                  <th className="py-3 px-4">Description</th>
+                  <th className="py-3 px-4 text-right">Default Amount</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {categories.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-semibold text-slate-900">{c.name}</td>
+                    <td className="py-3 px-4 text-xs text-slate-600">{c.description || '—'}</td>
+                    <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-emerald-700">
+                      {formatUgx(c.default_amount)}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {isAdmin && c.name !== 'Tuition Fees' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/finance/fee-categories/${c.id}`, { method: 'DELETE' });
+                            await loadAll();
+                          }}
+                          className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : activeTab === 'terms' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleAddTerm} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
+            <h3 className="font-display text-base font-bold text-slate-900">Configure Term</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Term Name</label>
+                <input
+                  type="text"
+                  required
+                  value={termName}
+                  onChange={(e) => setTermName(e.target.value)}
+                  placeholder="Term 1"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Year</label>
+                <input
+                  type="text"
+                  required
+                  value={termYear}
+                  onChange={(e) => setTermYear(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Start Date</label>
+                <input
+                  type="date"
+                  required
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">End Date</label>
+                <input
+                  type="date"
+                  required
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
+              <select
+                value={termStatus}
+                onChange={(e) => setTermStatus(e.target.value as 'Active' | 'Inactive')}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Save Term</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-blue-600 text-white text-xs font-semibold uppercase">
+                  <th className="py-3 px-4">Term</th>
+                  <th className="py-3 px-4">Dates</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {terms.map((t) => (
+                  <tr key={t.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-semibold text-slate-900">
+                      {t.term_name} {t.academic_year}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs text-slate-600">
+                      {t.start_date} to {t.end_date}
+                    </td>
+                    <td className="py-3 px-4 text-xs font-semibold">
+                      <span className={t.status === 'Active' ? 'text-emerald-700' : 'text-slate-500'}>{t.status}</span>
+                    </td>
+                    <td className="py-3 px-4 text-right space-x-2">
+                      {t.status !== 'Active' && (
+                        <button
+                          type="button"
+                          onClick={() => void activateTerm(t)}
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Set Active
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/finance/terms/${t.id}`, { method: 'DELETE' });
+                            await loadAll();
+                          }}
+                          className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : activeTab === 'structure' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleSaveStructure} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
+            <h3 className="font-display text-base font-bold text-slate-900">Set Class Fee Structure</h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Class / Stream</label>
+              <select
+                value={fsClassId}
+                onChange={(e) => setFsClassId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Fee Category</label>
+              <select
+                value={fsCategoryId}
+                onChange={(e) => setFsCategoryId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Term / Year</label>
+              <input
+                type="text"
+                required
+                value={fsTermYear}
+                onChange={(e) => setFsTermYear(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Amount (UGX)</label>
+              <input
+                type="number"
+                required
+                min={0}
+                step={5000}
+                value={fsAmount}
+                onChange={(e) => setFsAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Save Fee Structure</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-blue-600 text-white text-xs font-semibold uppercase">
+                  <th className="py-3 px-4">Class</th>
+                  <th className="py-3 px-4">Fee Category</th>
+                  <th className="py-3 px-4">Term</th>
+                  <th className="py-3 px-4 text-right">Amount (UGX)</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {structures.map((fs) => (
+                  <tr key={fs.id} className="hover:bg-slate-50">
+                    <td className="py-3 px-4 font-semibold text-slate-900">{fs.class_label}</td>
+                    <td className="py-3 px-4 text-slate-700">{fs.category_name}</td>
+                    <td className="py-3 px-4 text-xs text-slate-600">{fs.term_year}</td>
+                    <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-emerald-700">
+                      {formatUgx(fs.amount)}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/finance/fee-structures/${fs.id}`, { method: 'DELETE' });
+                            await loadAll();
+                          }}
+                          className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleAssignFees} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 self-start">
+            <h3 className="font-display text-base font-bold text-slate-900">Assign Class Fees</h3>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Select Class</label>
+              <select
+                value={assignClassId}
+                onChange={(e) => {
+                  const cid = e.target.value;
+                  setAssignClassId(cid);
+                  setSelectedStudentIds([]);
+                  const matched = classes.find((c) => String(c.id) === cid);
+                  if (matched) setAssignAmount(String(matched.termly_tuition_fee));
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Termly Tuition Fee (UGX)</label>
+              <input
+                type="number"
+                required
+                min={0}
+                step={5000}
+                value={assignAmount}
+                onChange={(e) => setAssignAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <p className="text-xs text-slate-500">
+              {selectedStudentIds.length > 0
+                ? `Applying to ${selectedStudentIds.length} selected student(s).`
+                : `Applying to all ${assignClassStudents.length} active student(s) in this class.`}
+            </p>
+            <button
+              type="submit"
+              className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              Assign Fees & Update Balances
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700">
+                Students in Selected Class ({assignClassStudents.length})
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedStudentIds(
+                    selectedStudentIds.length === assignClassStudents.length
+                      ? []
+                      : assignClassStudents.map((s) => s.id)
+                  )
+                }
+                className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                {selectedStudentIds.length === assignClassStudents.length ? 'Clear Selection' : 'Select All'}
+              </button>
+            </div>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600">
+                  <th className="py-2.5 px-4 w-10">Pick</th>
+                  <th className="py-2.5 px-4">Admission No.</th>
+                  <th className="py-2.5 px-4">Student Name</th>
+                  <th className="py-2.5 px-4 text-right">Paid</th>
+                  <th className="py-2.5 px-4 text-right">Current Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {assignClassStudents.map((st) => (
+                  <tr key={st.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-4">
+                      <input
+                        type="checkbox"
+                        checked={selectedStudentIds.includes(st.id)}
+                        onChange={(e) => {
+                          setSelectedStudentIds((prev) =>
+                            e.target.checked ? [...prev, st.id] : prev.filter((id) => id !== st.id)
+                          );
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                      />
+                    </td>
+                    <td className="py-2.5 px-4 font-mono text-xs text-blue-700">{st.admission_number}</td>
+                    <td className="py-2.5 px-4 font-semibold text-slate-900">{st.full_name}</td>
+                    <td className="py-2.5 px-4 text-right font-mono text-emerald-700 tabular-nums">
+                      {formatUgx(st.total_paid)}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono font-semibold text-amber-700 tabular-nums">
+                      {formatUgx(st.fee_balance)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

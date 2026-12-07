@@ -162,6 +162,138 @@ function initSchema(db: DatabaseSync): void {
   if (!studentColNames.has('passport_photo')) {
     db.exec('ALTER TABLE students ADD COLUMN passport_photo TEXT');
   }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS academic_years (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      year_name TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS school_terms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      term_name TEXT NOT NULL,
+      academic_year TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+      UNIQUE(term_name, academic_year)
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL DEFAULT '',
+      default_amount INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive'))
+    );
+
+    CREATE TABLE IF NOT EXISTS fee_structures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      fee_category_id INTEGER NOT NULL REFERENCES fee_categories(id) ON DELETE CASCADE,
+      term_year TEXT NOT NULL,
+      amount INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(class_id, fee_category_id, term_year)
+    );
+
+    CREATE TABLE IF NOT EXISTS subjects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL UNIQUE,
+      is_ple_core INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive'))
+    );
+
+    CREATE TABLE IF NOT EXISTS subject_assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+      UNIQUE(subject_id, class_id)
+    );
+  `);
+
+  seedSetupTablesIfEmpty(db);
+}
+
+function seedSetupTablesIfEmpty(db: DatabaseSync): void {
+  const yrCount = (db.prepare('SELECT COUNT(*) AS count FROM academic_years').get() as { count: number }).count;
+  if (yrCount === 0) {
+    db.prepare("INSERT INTO academic_years (year_name, status) VALUES ('2025', 'Inactive'), ('2026', 'Active')").run();
+  }
+
+  const termCount = (db.prepare('SELECT COUNT(*) AS count FROM school_terms').get() as { count: number }).count;
+  if (termCount === 0) {
+    const insertTerm = db.prepare(
+      'INSERT INTO school_terms (term_name, academic_year, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)'
+    );
+    insertTerm.run('Term 1', '2026', '2026-02-02', '2026-05-01', 'Inactive');
+    insertTerm.run('Term 2', '2026', '2026-05-18', '2026-08-21', 'Active');
+    insertTerm.run('Term 3', '2026', '2026-09-07', '2026-12-04', 'Inactive');
+  }
+
+  const catCount = (db.prepare('SELECT COUNT(*) AS count FROM fee_categories').get() as { count: number }).count;
+  if (catCount === 0) {
+    const insertCat = db.prepare(
+      'INSERT INTO fee_categories (name, description, default_amount, status) VALUES (?, ?, ?, ?)'
+    );
+    insertCat.run('Tuition Fees', 'Core termly academic tuition', 450000, 'Active');
+    insertCat.run('UNEB PLE Registration', 'Primary Seven national examination registration', 65000, 'Active');
+    insertCat.run('Meals & Kitchen Welfare', 'School breakfast and lunch contribution', 80000, 'Active');
+    insertCat.run('Uniform & Sports Wear', 'School uniform and PE attire', 55000, 'Active');
+  }
+
+  const fsCount = (db.prepare('SELECT COUNT(*) AS count FROM fee_structures').get() as { count: number }).count;
+  if (fsCount === 0) {
+    const tuitionCat = db.prepare("SELECT id FROM fee_categories WHERE name = 'Tuition Fees'").get() as { id: number } | undefined;
+    const allClasses = db.prepare('SELECT id, termly_tuition_fee FROM classes').all() as Array<{
+      id: number;
+      termly_tuition_fee: number;
+    }>;
+    if (tuitionCat && allClasses.length > 0) {
+      const insertFs = db.prepare(
+        "INSERT OR IGNORE INTO fee_structures (class_id, fee_category_id, term_year, amount) VALUES (?, ?, 'Term 2 2026', ?)"
+      );
+      for (const c of allClasses) {
+        insertFs.run(c.id, tuitionCat.id, c.termly_tuition_fee);
+      }
+    }
+  }
+
+  const subCount = (db.prepare('SELECT COUNT(*) AS count FROM subjects').get() as { count: number }).count;
+  if (subCount === 0) {
+    const insertSub = db.prepare('INSERT INTO subjects (code, name, is_ple_core, status) VALUES (?, ?, ?, ?)');
+    insertSub.run('ENG', 'English Language', 1, 'Active');
+    insertSub.run('MTC', 'Mathematics', 1, 'Active');
+    insertSub.run('SCI', 'Integrated Science', 1, 'Active');
+    insertSub.run('SST', 'Social Studies', 1, 'Active');
+    insertSub.run('IRE', 'Islamic Religious Education', 0, 'Active');
+    insertSub.run('LUG', 'Luganda / Local Language', 0, 'Active');
+  }
+
+  const assignCount = (db.prepare('SELECT COUNT(*) AS count FROM subject_assignments').get() as { count: number }).count;
+  if (assignCount === 0) {
+    const subjects = db.prepare('SELECT id, code FROM subjects').all() as Array<{ id: number; code: string }>;
+    const classes = db.prepare('SELECT id, class_name, stream, class_teacher_id FROM classes').all() as Array<{
+      id: number;
+      class_name: string;
+      stream: string;
+      class_teacher_id: number | null;
+    }>;
+    if (subjects.length > 0 && classes.length > 0) {
+      const p7Blue = classes.find((c) => c.class_name === 'P7' && c.stream === 'Blue');
+      const p7Red = classes.find((c) => c.class_name === 'P7' && c.stream === 'Red');
+      const insertAssign = db.prepare(
+        'INSERT OR IGNORE INTO subject_assignments (subject_id, class_id, staff_id) VALUES (?, ?, ?)'
+      );
+      for (const s of subjects.filter((x) => ['ENG', 'MTC', 'SCI', 'SST'].includes(x.code))) {
+        if (p7Blue) insertAssign.run(s.id, p7Blue.id, p7Blue.class_teacher_id);
+        if (p7Red) insertAssign.run(s.id, p7Red.id, p7Red.class_teacher_id);
+      }
+    }
+  }
 }
 
 export function generateNextAdmissionNumber(db: DatabaseSync): string {

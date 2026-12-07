@@ -8,8 +8,18 @@ interface PortalUserRow extends AuthUser {
   created_at: string;
 }
 
-export const AuditLogsView: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'logs' | 'users'>('logs');
+interface AuditLogsViewProps {
+  initialTab?: 'logs' | 'users';
+  openCreateOnMount?: boolean;
+  onConsumeQuickAction?: () => void;
+}
+
+export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
+  initialTab = 'users',
+  openCreateOnMount = false,
+  onConsumeQuickAction,
+}) => {
+  const [activeTab, setActiveTab] = useState<'logs' | 'users'>(initialTab);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [users, setUsers] = useState<PortalUserRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +62,19 @@ export const AuditLogsView: React.FC = () => {
       setLoading(false);
     }
   }, [search, moduleFilter]);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (openCreateOnMount) {
+      setActiveTab('users');
+      setFormError(null);
+      setModalOpen(true);
+      onConsumeQuickAction?.();
+    }
+  }, [openCreateOnMount, onConsumeQuickAction]);
 
   useEffect(() => {
     void loadData();

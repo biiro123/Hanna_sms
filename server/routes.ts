@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { Router } from 'express';
 import {
   getClientIp,
@@ -1322,6 +1323,8 @@ export function createApiRouter(): Router {
       .prepare(
         `SELECT fp.*, s.full_name AS student_name, s.admission_number,
                 s.fee_balance AS student_balance,
+                c.termly_tuition_fee AS termly_fee,
+                COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
                 TRIM(c.class_name || ' ' || c.stream) AS class_label
          FROM finance_payments fp
          JOIN students s ON s.id = fp.student_id
@@ -1401,6 +1404,8 @@ export function createApiRouter(): Router {
       const created = db
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number, s.fee_balance AS student_balance,
+                  c.termly_tuition_fee AS termly_fee,
+                  COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
            FROM finance_payments fp
            JOIN students s ON s.id = fp.student_id
@@ -1471,6 +1476,8 @@ export function createApiRouter(): Router {
       const updated = db
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number, s.fee_balance AS student_balance,
+                  c.termly_tuition_fee AS termly_fee,
+                  COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
            FROM finance_payments fp
            JOIN students s ON s.id = fp.student_id
@@ -2050,6 +2057,666 @@ export function createApiRouter(): Router {
       .all(...params);
 
     res.json({ logs });
+  });
+
+  // ---------------- FINANCE SETUP (ACADEMIC YEARS, TERMS, CATEGORIES, STRUCTURES, ASSIGN) ----------------
+
+  router.get('/finance/academic-years', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+    const academicYears = db.prepare('SELECT * FROM academic_years ORDER BY year_name DESC').all();
+    res.json({ academicYears });
+  });
+
+  router.post('/finance/academic-years', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const { year_name, status } = req.body ?? {};
+    const clean = typeof year_name === 'string' ? year_name.trim() : '';
+    if (!clean) {
+      res.status(400).json({ error: 'Academic year name is required.' });
+      return;
+    }
+    const nextStatus = status === 'Inactive' ? 'Inactive' : 'Active';
+    try {
+      if (nextStatus === 'Active') {
+        db.exec("UPDATE academic_years SET status = 'Inactive'");
+      }
+      const result = db.prepare('INSERT INTO academic_years (year_name, status) VALUES (?, ?)').run(clean, nextStatus);
+      const created = db.prepare('SELECT * FROM academic_years WHERE id = ?').get(Number(result.lastInsertRowid));
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'CREATE_ACADEMIC_YEAR',
+        module: 'finance',
+        target_id: clean,
+        details: `Added academic year ${clean} (${nextStatus}).`,
+        ip_address: getClientIp(req),
+      });
+      res.status(201).json({ academicYear: created });
+    } catch {
+      res.status(409).json({ error: `Academic year "${clean}" already exists.` });
+    }
+  });
+
+  router.put('/finance/academic-years/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const { year_name, status } = req.body ?? {};
+    const existing = db.prepare('SELECT * FROM academic_years WHERE id = ?').get(id) as
+      | { id: number; year_name: string; status: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Academic year not found.' });
+      return;
+    }
+    const clean = typeof year_name === 'string' && year_name.trim() ? year_name.trim() : existing.year_name;
+    const nextStatus = status === 'Inactive' ? 'Inactive' : 'Active';
+    try {
+      if (nextStatus === 'Active') {
+        db.exec("UPDATE academic_years SET status = 'Inactive'");
+      }
+      db.prepare('UPDATE academic_years SET year_name = ?, status = ? WHERE id = ?').run(clean, nextStatus, id);
+      const updated = db.prepare('SELECT * FROM academic_years WHERE id = ?').get(id);
+      res.json({ academicYear: updated });
+    } catch {
+      res.status(409).json({ error: 'Duplicate academic year.' });
+    }
+  });
+
+  router.delete('/finance/academic-years/:id', requireAuth, requireRole(['admin']), (req, res) => {
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM academic_years WHERE id = ?').run(id);
+    res.json({ ok: true });
+  });
+
+  router.get('/finance/terms', requireAuth, (_req, res) => {
+    const terms = db.prepare('SELECT * FROM school_terms ORDER BY academic_year DESC, id ASC').all();
+    res.json({ terms });
+  });
+
+  router.post('/finance/terms', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const { term_name, academic_year, start_date, end_date, status } = req.body ?? {};
+    const cleanTerm = typeof term_name === 'string' ? term_name.trim() : '';
+    const cleanYear = typeof academic_year === 'string' ? academic_year.trim() : '';
+    if (!cleanTerm || !cleanYear || !start_date || !end_date) {
+      res.status(400).json({ error: 'Term name, academic year, start date, and end date are required.' });
+      return;
+    }
+    const nextStatus = status === 'Inactive' ? 'Inactive' : 'Active';
+    try {
+      if (nextStatus === 'Active') {
+        db.exec("UPDATE school_terms SET status = 'Inactive'");
+      }
+      const result = db
+        .prepare('INSERT INTO school_terms (term_name, academic_year, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)')
+        .run(cleanTerm, cleanYear, String(start_date), String(end_date), nextStatus);
+      const created = db.prepare('SELECT * FROM school_terms WHERE id = ?').get(Number(result.lastInsertRowid));
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'CREATE_TERM',
+        module: 'finance',
+        target_id: `${cleanTerm} ${cleanYear}`,
+        details: `Created term ${cleanTerm} ${cleanYear} (${start_date} to ${end_date}).`,
+        ip_address: getClientIp(req),
+      });
+      res.status(201).json({ term: created });
+    } catch {
+      res.status(409).json({ error: `${cleanTerm} ${cleanYear} already exists.` });
+    }
+  });
+
+  router.put('/finance/terms/:id', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+    const id = Number(req.params.id);
+    const { term_name, academic_year, start_date, end_date, status } = req.body ?? {};
+    const existing = db.prepare('SELECT * FROM school_terms WHERE id = ?').get(id) as
+      | { id: number; term_name: string; academic_year: string; start_date: string; end_date: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Term not found.' });
+      return;
+    }
+    const nextStatus = status === 'Inactive' ? 'Inactive' : 'Active';
+    try {
+      if (nextStatus === 'Active') {
+        db.exec("UPDATE school_terms SET status = 'Inactive'");
+      }
+      db.prepare('UPDATE school_terms SET term_name = ?, academic_year = ?, start_date = ?, end_date = ?, status = ? WHERE id = ?').run(
+        String(term_name || existing.term_name).trim(),
+        String(academic_year || existing.academic_year).trim(),
+        String(start_date || existing.start_date),
+        String(end_date || existing.end_date),
+        nextStatus,
+        id
+      );
+      res.json({ term: db.prepare('SELECT * FROM school_terms WHERE id = ?').get(id) });
+    } catch {
+      res.status(409).json({ error: 'Duplicate term/year combination.' });
+    }
+  });
+
+  router.delete('/finance/terms/:id', requireAuth, requireRole(['admin']), (req, res) => {
+    db.prepare('DELETE FROM school_terms WHERE id = ?').run(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  router.get('/finance/fee-categories', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+    const categories = db.prepare('SELECT * FROM fee_categories ORDER BY id ASC').all();
+    res.json({ categories });
+  });
+
+  router.post('/finance/fee-categories', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const { name, description, default_amount, status } = req.body ?? {};
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const amount = Math.max(0, Math.round(Number(default_amount) || 0));
+    if (!cleanName) {
+      res.status(400).json({ error: 'Category name is required.' });
+      return;
+    }
+    try {
+      const result = db
+        .prepare('INSERT INTO fee_categories (name, description, default_amount, status) VALUES (?, ?, ?, ?)')
+        .run(cleanName, String(description || '').trim(), amount, status === 'Inactive' ? 'Inactive' : 'Active');
+      const created = db.prepare('SELECT * FROM fee_categories WHERE id = ?').get(Number(result.lastInsertRowid));
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'CREATE_FEE_CATEGORY',
+        module: 'finance',
+        target_id: cleanName,
+        details: `Created fee category "${cleanName}" (Default: UGX ${amount.toLocaleString('en-UG')}).`,
+        ip_address: getClientIp(req),
+      });
+      res.status(201).json({ category: created });
+    } catch {
+      res.status(409).json({ error: `Fee category "${cleanName}" already exists.` });
+    }
+  });
+
+  router.put('/finance/fee-categories/:id', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+    const id = Number(req.params.id);
+    const { name, description, default_amount, status } = req.body ?? {};
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName) {
+      res.status(400).json({ error: 'Category name is required.' });
+      return;
+    }
+    try {
+      db.prepare('UPDATE fee_categories SET name = ?, description = ?, default_amount = ?, status = ? WHERE id = ?').run(
+        cleanName,
+        String(description || '').trim(),
+        Math.max(0, Math.round(Number(default_amount) || 0)),
+        status === 'Inactive' ? 'Inactive' : 'Active',
+        id
+      );
+      res.json({ category: db.prepare('SELECT * FROM fee_categories WHERE id = ?').get(id) });
+    } catch {
+      res.status(409).json({ error: 'Duplicate fee category name.' });
+    }
+  });
+
+  router.delete('/finance/fee-categories/:id', requireAuth, requireRole(['admin']), (req, res) => {
+    db.prepare('DELETE FROM fee_categories WHERE id = ?').run(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  router.get('/finance/fee-structures', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+    const structures = db
+      .prepare(
+        `SELECT fs.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, fc.name AS category_name
+         FROM fee_structures fs
+         JOIN classes c ON c.id = fs.class_id
+         JOIN fee_categories fc ON fc.id = fs.fee_category_id
+         ORDER BY c.id ASC, fc.id ASC`
+      )
+      .all();
+    res.json({ structures });
+  });
+
+  router.post('/finance/fee-structures', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const { class_id, fee_category_id, term_year, amount } = req.body ?? {};
+    const cid = Number(class_id);
+    const fcid = Number(fee_category_id);
+    const amt = Math.max(0, Math.round(Number(amount) || 0));
+    const cleanTerm = typeof term_year === 'string' ? term_year.trim() : '';
+
+    if (!Number.isInteger(cid) || !Number.isInteger(fcid) || !cleanTerm) {
+      res.status(400).json({ error: 'Class, fee category, term, and amount are required.' });
+      return;
+    }
+
+    db.exec('BEGIN');
+    try {
+      db.prepare(
+        `INSERT INTO fee_structures (class_id, fee_category_id, term_year, amount)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(class_id, fee_category_id, term_year) DO UPDATE SET amount = excluded.amount`
+      ).run(cid, fcid, cleanTerm, amt);
+
+      const cat = db.prepare('SELECT name FROM fee_categories WHERE id = ?').get(fcid) as { name: string } | undefined;
+      if (cat?.name === 'Tuition Fees') {
+        db.prepare('UPDATE classes SET termly_tuition_fee = ? WHERE id = ?').run(amt, cid);
+        recalculateClassBalances(db, cid);
+      }
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'UPSERT_FEE_STRUCTURE',
+        module: 'finance',
+        target_id: `${cid}-${fcid}`,
+        details: `Updated fee structure (${cleanTerm}) for class #${cid}: UGX ${amt.toLocaleString('en-UG')}.`,
+        ip_address: getClientIp(req),
+      });
+      db.exec('COMMIT');
+
+      const saved = db
+        .prepare(
+          `SELECT fs.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, fc.name AS category_name
+           FROM fee_structures fs
+           JOIN classes c ON c.id = fs.class_id
+           JOIN fee_categories fc ON fc.id = fs.fee_category_id
+           WHERE fs.class_id = ? AND fs.fee_category_id = ? AND fs.term_year = ?`
+        )
+        .get(cid, fcid, cleanTerm);
+      res.status(201).json({ structure: saved });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: 'Failed to save fee structure.' });
+    }
+  });
+
+  router.delete('/finance/fee-structures/:id', requireAuth, requireRole(['admin']), (req, res) => {
+    db.prepare('DELETE FROM fee_structures WHERE id = ?').run(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  router.post('/finance/assign-fees', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+    const { class_id, termly_tuition_fee, student_ids } = req.body ?? {};
+    const cid = Number(class_id);
+    const fee = Math.max(0, Math.round(Number(termly_tuition_fee) || 0));
+
+    if (!Number.isInteger(cid)) {
+      res.status(400).json({ error: 'Valid class is required.' });
+      return;
+    }
+
+    const cls = db.prepare('SELECT id, class_name, stream FROM classes WHERE id = ?').get(cid) as
+      | { id: number; class_name: string; stream: string }
+      | undefined;
+    if (!cls) {
+      res.status(404).json({ error: 'Class not found.' });
+      return;
+    }
+
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE classes SET termly_tuition_fee = ? WHERE id = ?').run(fee, cid);
+      const targetIds: number[] = Array.isArray(student_ids) && student_ids.length > 0
+        ? student_ids.map(Number).filter(Number.isInteger)
+        : (db.prepare('SELECT id FROM students WHERE class_id = ?').all(cid) as Array<{ id: number }>).map((s) => s.id);
+
+      for (const sid of targetIds) {
+        recalculateStudentBalance(db, sid);
+      }
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'ASSIGN_FEES',
+        module: 'finance',
+        target_id: String(cid),
+        details: `Assigned fee UGX ${fee.toLocaleString('en-UG')} to ${targetIds.length} student(s) in ${cls.class_name} ${cls.stream}.`,
+        ip_address: getClientIp(req),
+      });
+      db.exec('COMMIT');
+      res.json({ updated_count: targetIds.length });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to assign fees.' });
+    }
+  });
+
+  // ---------------- EXTENDED FINANCE & EXPENSE REPORTS ----------------
+
+  router.get('/reports/finance-collection', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+    const mode = typeof req.query.mode === 'string' ? req.query.mode : 'daily';
+    const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
+    const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 2 2026';
+    const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2026';
+
+    let whereSql = '';
+    let param = '';
+    if (mode === 'daily') {
+      whereSql = 'WHERE fp.payment_date = ?';
+      param = date;
+    } else if (mode === 'term') {
+      whereSql = 'WHERE fp.term_year = ?';
+      param = termYear;
+    } else {
+      whereSql = "WHERE strftime('%Y', fp.payment_date) = ? OR fp.term_year LIKE ?";
+    }
+
+    const rows =
+      mode === 'annual'
+        ? db
+            .prepare(
+              `SELECT fp.*, s.full_name AS student_name, s.admission_number,
+                      TRIM(c.class_name || ' ' || c.stream) AS class_label
+               FROM finance_payments fp
+               JOIN students s ON s.id = fp.student_id
+               JOIN classes c ON c.id = s.class_id
+               ${whereSql}
+               ORDER BY fp.payment_date DESC, fp.id DESC`
+            )
+            .all(year, `%${year}%`)
+        : db
+            .prepare(
+              `SELECT fp.*, s.full_name AS student_name, s.admission_number,
+                      TRIM(c.class_name || ' ' || c.stream) AS class_label
+               FROM finance_payments fp
+               JOIN students s ON s.id = fp.student_id
+               JOIN classes c ON c.id = s.class_id
+               ${whereSql}
+               ORDER BY fp.payment_date DESC, fp.id DESC`
+            )
+            .all(param);
+
+    const totalCollected = (rows as Array<{ amount_paid: number }>).reduce((acc, r) => acc + r.amount_paid, 0);
+    res.json({ rows, total_collected: totalCollected });
+  });
+
+  router.get('/reports/expenses-summary', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+    const mode = typeof req.query.mode === 'string' ? req.query.mode : 'daily';
+    const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
+    const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 2 2026';
+    const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2026';
+
+    let rows: unknown[] = [];
+    if (mode === 'daily') {
+      rows = db.prepare('SELECT * FROM expenses WHERE expense_date = ? ORDER BY expense_date DESC, id DESC').all(date);
+    } else if (mode === 'term') {
+      const termParts = termYear.split(' ');
+      const tName = termParts.slice(0, 2).join(' ');
+      const tYear = termParts[2] || year;
+      const termRow = db
+        .prepare('SELECT start_date, end_date FROM school_terms WHERE term_name = ? AND academic_year = ?')
+        .get(tName, tYear) as { start_date: string; end_date: string } | undefined;
+      if (termRow) {
+        rows = db
+          .prepare('SELECT * FROM expenses WHERE expense_date BETWEEN ? AND ? ORDER BY expense_date DESC, id DESC')
+          .all(termRow.start_date, termRow.end_date);
+      } else {
+        rows = db
+          .prepare("SELECT * FROM expenses WHERE strftime('%Y', expense_date) = ? ORDER BY expense_date DESC, id DESC")
+          .all(tYear);
+      }
+    } else {
+      rows = db
+        .prepare("SELECT * FROM expenses WHERE strftime('%Y', expense_date) = ? ORDER BY expense_date DESC, id DESC")
+        .all(year);
+    }
+
+    const totalExpenses = (rows as Array<{ amount: number }>).reduce((acc, r) => acc + r.amount, 0);
+    res.json({ rows, total_expenses: totalExpenses });
+  });
+
+  // ---------------- SUBJECTS, ASSIGNMENTS & STUDENT PROMOTION ----------------
+
+  router.get('/academics/subjects', requireAuth, (_req, res) => {
+    const subjects = db.prepare('SELECT * FROM subjects ORDER BY is_ple_core DESC, name ASC').all();
+    res.json({ subjects });
+  });
+
+  router.post('/academics/subjects', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+    const { code, name, is_ple_core, status } = req.body ?? {};
+    const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanCode || !cleanName) {
+      res.status(400).json({ error: 'Subject code and name are required.' });
+      return;
+    }
+    try {
+      const result = db
+        .prepare('INSERT INTO subjects (code, name, is_ple_core, status) VALUES (?, ?, ?, ?)')
+        .run(cleanCode, cleanName, is_ple_core ? 1 : 0, status === 'Inactive' ? 'Inactive' : 'Active');
+      const created = db.prepare('SELECT * FROM subjects WHERE id = ?').get(Number(result.lastInsertRowid));
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'CREATE_SUBJECT',
+        module: 'academics',
+        target_id: cleanCode,
+        details: `Added subject ${cleanName} (${cleanCode}).`,
+        ip_address: getClientIp(req),
+      });
+      res.status(201).json({ subject: created });
+    } catch {
+      res.status(409).json({ error: `Subject "${cleanCode}" or "${cleanName}" already exists.` });
+    }
+  });
+
+  router.put('/academics/subjects/:id', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+    const id = Number(req.params.id);
+    const { code, name, is_ple_core, status } = req.body ?? {};
+    const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanCode || !cleanName) {
+      res.status(400).json({ error: 'Subject code and name are required.' });
+      return;
+    }
+    try {
+      db.prepare('UPDATE subjects SET code = ?, name = ?, is_ple_core = ?, status = ? WHERE id = ?').run(
+        cleanCode,
+        cleanName,
+        is_ple_core ? 1 : 0,
+        status === 'Inactive' ? 'Inactive' : 'Active',
+        id
+      );
+      res.json({ subject: db.prepare('SELECT * FROM subjects WHERE id = ?').get(id) });
+    } catch {
+      res.status(409).json({ error: 'Duplicate subject code or name.' });
+    }
+  });
+
+  router.delete('/academics/subjects/:id', requireAuth, requireRole(['admin']), (req, res) => {
+    db.prepare('DELETE FROM subjects WHERE id = ?').run(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  router.get('/academics/subject-assignments', requireAuth, (_req, res) => {
+    const assignments = db
+      .prepare(
+        `SELECT sa.id, sa.subject_id, sub.code AS subject_code, sub.name AS subject_name,
+                sa.class_id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                sa.staff_id, st.full_name AS teacher_name
+         FROM subject_assignments sa
+         JOIN subjects sub ON sub.id = sa.subject_id
+         JOIN classes c ON c.id = sa.class_id
+         LEFT JOIN staff st ON st.id = sa.staff_id
+         ORDER BY c.id ASC, sub.name ASC`
+      )
+      .all();
+    res.json({ assignments });
+  });
+
+  router.post('/academics/subject-assignments', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+    const { subject_id, class_id, staff_id } = req.body ?? {};
+    const subId = Number(subject_id);
+    const clsId = Number(class_id);
+    const stfId = staff_id ? Number(staff_id) : null;
+    if (!Number.isInteger(subId) || !Number.isInteger(clsId)) {
+      res.status(400).json({ error: 'Subject and class are required.' });
+      return;
+    }
+    db.prepare(
+      `INSERT INTO subject_assignments (subject_id, class_id, staff_id)
+       VALUES (?, ?, ?)
+       ON CONFLICT(subject_id, class_id) DO UPDATE SET staff_id = excluded.staff_id`
+    ).run(subId, clsId, stfId);
+
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'ASSIGN_SUBJECT',
+      module: 'academics',
+      target_id: `${clsId}-${subId}`,
+      details: `Assigned subject #${subId} to class #${clsId}.`,
+      ip_address: getClientIp(req),
+    });
+
+    const saved = db
+      .prepare(
+        `SELECT sa.id, sa.subject_id, sub.code AS subject_code, sub.name AS subject_name,
+                sa.class_id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                sa.staff_id, st.full_name AS teacher_name
+         FROM subject_assignments sa
+         JOIN subjects sub ON sub.id = sa.subject_id
+         JOIN classes c ON c.id = sa.class_id
+         LEFT JOIN staff st ON st.id = sa.staff_id
+         WHERE sa.subject_id = ? AND sa.class_id = ?`
+      )
+      .get(subId, clsId);
+    res.status(201).json({ assignment: saved });
+  });
+
+  router.delete('/academics/subject-assignments/:id', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+    db.prepare('DELETE FROM subject_assignments WHERE id = ?').run(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  router.post('/academics/promote', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+    const { student_ids, target_class_id } = req.body ?? {};
+    const targetId = Number(target_class_id);
+    if (!Array.isArray(student_ids) || student_ids.length === 0 || !Number.isInteger(targetId)) {
+      res.status(400).json({ error: 'Select at least one student and a target class.' });
+      return;
+    }
+
+    const targetClass = db.prepare('SELECT id, class_name, stream FROM classes WHERE id = ?').get(targetId) as
+      | { id: number; class_name: string; stream: string }
+      | undefined;
+    if (!targetClass) {
+      res.status(404).json({ error: 'Target class not found.' });
+      return;
+    }
+
+    const ids = student_ids.map(Number).filter(Number.isInteger);
+    db.exec('BEGIN');
+    try {
+      const updateStmt = db.prepare('UPDATE students SET class_id = ? WHERE id = ?');
+      for (const sid of ids) {
+        updateStmt.run(targetId, sid);
+        recalculateStudentBalance(db, sid);
+      }
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'PROMOTE_STUDENTS',
+        module: 'academics',
+        target_id: String(targetId),
+        details: `Promoted ${ids.length} student(s) to ${targetClass.class_name} ${targetClass.stream}.`,
+        ip_address: getClientIp(req),
+      });
+      db.exec('COMMIT');
+      res.json({ promoted_count: ids.length, target_class: `${targetClass.class_name} ${targetClass.stream}`.trim() });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to promote students.' });
+    }
+  });
+
+  // ---------------- APP DOWNLOAD (XAMPP PHP BUNDLE) ----------------
+
+  router.get('/app/download-xampp', (_req, res) => {
+    const xamppDir = path.resolve(process.cwd(), 'xampp_php');
+    if (!fs.existsSync(xamppDir)) {
+      res.status(404).json({ error: 'XAMPP PHP bundle not found.' });
+      return;
+    }
+
+    const entries: Array<{ name: string; data: Buffer }> = [];
+    const walk = (dir: string, prefix: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(full, rel);
+        } else if (entry.isFile()) {
+          entries.push({ name: `hanna_sms/${rel}`, data: fs.readFileSync(full) });
+        }
+      }
+    };
+    walk(xamppDir, '');
+
+    const localParts: Buffer[] = [];
+    const centralParts: Buffer[] = [];
+    let offset = 0;
+
+    for (const item of entries) {
+      const nameBuf = Buffer.from(item.name, 'utf8');
+      const crc = zlib.crc32(item.data) >>> 0;
+      const compressed = zlib.deflateRawSync(item.data);
+
+      const localHeader = Buffer.alloc(30);
+      localHeader.writeUInt32LE(0x04034b50, 0);
+      localHeader.writeUInt16LE(20, 4);
+      localHeader.writeUInt16LE(0x0800, 6);
+      localHeader.writeUInt16LE(8, 8);
+      localHeader.writeUInt16LE(0, 10);
+      localHeader.writeUInt16LE(0, 12);
+      localHeader.writeUInt32LE(crc, 14);
+      localHeader.writeUInt32LE(compressed.length, 18);
+      localHeader.writeUInt32LE(item.data.length, 22);
+      localHeader.writeUInt16LE(nameBuf.length, 26);
+      localHeader.writeUInt16LE(0, 28);
+
+      localParts.push(localHeader, nameBuf, compressed);
+
+      const centralHeader = Buffer.alloc(46);
+      centralHeader.writeUInt32LE(0x02014b50, 0);
+      centralHeader.writeUInt16LE(20, 4);
+      centralHeader.writeUInt16LE(20, 6);
+      centralHeader.writeUInt16LE(0x0800, 8);
+      centralHeader.writeUInt16LE(8, 10);
+      centralHeader.writeUInt16LE(0, 12);
+      centralHeader.writeUInt16LE(0, 14);
+      centralHeader.writeUInt32LE(crc, 16);
+      centralHeader.writeUInt32LE(compressed.length, 20);
+      centralHeader.writeUInt32LE(item.data.length, 24);
+      centralHeader.writeUInt16LE(nameBuf.length, 28);
+      centralHeader.writeUInt16LE(0, 30);
+      centralHeader.writeUInt16LE(0, 32);
+      centralHeader.writeUInt16LE(0, 34);
+      centralHeader.writeUInt16LE(0, 36);
+      centralHeader.writeUInt32LE(0, 38);
+      centralHeader.writeUInt32LE(offset, 42);
+
+      centralParts.push(centralHeader, nameBuf);
+      offset += localHeader.length + nameBuf.length + compressed.length;
+    }
+
+    const centralDir = Buffer.concat(centralParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralDir.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    eocd.writeUInt16LE(0, 20);
+
+    const zipBuffer = Buffer.concat([...localParts, centralDir, eocd]);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="hanna-sms-xampp.zip"');
+    res.setHeader('Content-Length', String(zipBuffer.length));
+    res.send(zipBuffer);
   });
 
   return router;

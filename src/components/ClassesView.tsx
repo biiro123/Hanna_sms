@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Printer, Trash2, Users } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type { AuthUser, SchoolClass, StaffMember } from '../shared/types.ts';
+import type { AuthUser, SchoolClass, StaffMember, Student } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
+import { SchoolReportHeader } from './SchoolReportHeader.tsx';
 
 interface ClassesViewProps {
   user: AuthUser;
+  initialMode?: 'manage' | 'list';
+  openCreateOnMount?: boolean;
+  onConsumeQuickAction?: () => void;
 }
 
 const CLASS_LEVEL_OPTIONS = [
@@ -22,9 +26,17 @@ const CLASS_LEVEL_OPTIONS = [
   'P7',
 ];
 
-export const ClassesView: React.FC<ClassesViewProps> = ({ user }) => {
+export const ClassesView: React.FC<ClassesViewProps> = ({
+  user,
+  initialMode = 'manage',
+  openCreateOnMount = false,
+  onConsumeQuickAction,
+}) => {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [viewMode, setViewMode] = useState<'manage' | 'list'>(initialMode);
+  const [selectedClassId, setSelectedClassId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,15 +54,22 @@ export const ClassesView: React.FC<ClassesViewProps> = ({ user }) => {
   const canEditFee = user.role === 'admin' || user.role === 'bursar';
   const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
 
+  useEffect(() => {
+    setViewMode(initialMode);
+  }, [initialMode]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [clsRes, stfRes] = await Promise.all([
+      const [clsRes, stfRes, stuRes] = await Promise.all([
         apiFetch<{ classes: SchoolClass[] }>('/api/classes'),
         apiFetch<{ staff: StaffMember[] }>('/api/staff'),
+        apiFetch<{ students: Student[] }>('/api/students?status=Active'),
       ]);
       setClasses(clsRes.classes);
       setStaff(stfRes.staff.filter((s) => s.role === 'Teacher' || s.role === 'Administrator'));
+      setStudents(stuRes.students);
+      setSelectedClassId((prev) => prev || (clsRes.classes[0]?.id ? String(clsRes.classes[0].id) : ''));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load classes.');
@@ -63,7 +82,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({ user }) => {
     void loadData();
   }, [loadData]);
 
-  const openCreate = () => {
+  const openCreate = useCallback(() => {
     setEditing(null);
     setClassName('P4');
     setStream('Blue');
@@ -71,7 +90,14 @@ export const ClassesView: React.FC<ClassesViewProps> = ({ user }) => {
     setTuitionFee('420000');
     setFormError(null);
     setModalOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (openCreateOnMount && isAdmin) {
+      openCreate();
+      onConsumeQuickAction?.();
+    }
+  }, [openCreateOnMount, isAdmin, openCreate, onConsumeQuickAction]);
 
   const openEdit = (c: SchoolClass) => {
     setEditing(c);
@@ -124,82 +150,124 @@ export const ClassesView: React.FC<ClassesViewProps> = ({ user }) => {
     }
   };
 
+  const selectedClass = classes.find((c) => String(c.id) === selectedClassId) ?? null;
+  const classRoster = students.filter((s) => String(s.class_id) === selectedClassId);
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">Classes & Fee Structure</h2>
+          <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+            {viewMode === 'list' ? 'Class Student Lists' : 'Classes & Fee Structure'}
+          </h2>
           <p className="text-sm text-slate-600 mt-0.5">
             Nursery, Lower Primary, and Upper Primary streams (Baby Class – P7)
           </p>
         </div>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Class / Stream</span>
-          </button>
-        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setViewMode('manage')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                viewMode === 'manage' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Manage Classes
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                viewMode === 'list' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Class List
+            </button>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Class</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
+        <div className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
       )}
 
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
-                <th className="py-3 px-4">Class Name</th>
-                <th className="py-3 px-4">Stream</th>
-                <th className="py-3 px-4">Class Teacher</th>
-                {isFinanceAuthorized && <th className="py-3 px-4 text-right">Termly Tuition (UGX)</th>}
-                <th className="py-3 px-4 text-right">Enrolled Pupils</th>
-                {canEditFee && <th className="py-3 px-4 text-right">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
-                    Loading classes...
-                  </td>
+      {viewMode === 'manage' ? (
+        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-blue-600 text-white text-xs font-semibold uppercase">
+                  <th className="py-3 px-4">Class Name</th>
+                  <th className="py-3 px-4">Stream</th>
+                  <th className="py-3 px-4">Class Teacher</th>
+                  {isFinanceAuthorized && <th className="py-3 px-4 text-right">Termly Tuition (UGX)</th>}
+                  <th className="py-3 px-4 text-right">Enrolled Pupils</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
-              ) : (
-                classes.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50/80">
-                    <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">{c.class_name}</td>
-                    <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{c.stream || '—'}</td>
-                    <td className="py-3 px-4 text-slate-700">
-                      {c.class_teacher_name ?? <span className="text-slate-400">Unassigned</span>}
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                      Loading classes...
                     </td>
-                    {isFinanceAuthorized && (
-                      <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                        {formatUgx(c.termly_tuition_fee)}
+                  </tr>
+                ) : (
+                  classes.map((c) => (
+                    <tr key={c.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">{c.class_name}</td>
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{c.stream || '—'}</td>
+                      <td className="py-3 px-4 text-slate-700">
+                        {c.class_teacher_name ?? <span className="text-slate-400">Unassigned</span>}
                       </td>
-                    )}
-                    <td className="py-3 px-4 text-right font-mono font-medium text-blue-700 tabular-nums whitespace-nowrap">
-                      {c.student_count}
-                    </td>
-                    {canEditFee && (
+                      {isFinanceAuthorized && (
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          {formatUgx(c.termly_tuition_fee)}
+                        </td>
+                      )}
+                      <td className="py-3 px-4 text-right font-mono font-medium text-blue-700 tabular-nums whitespace-nowrap">
+                        {c.student_count}
+                      </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => openEdit(c)}
-                            title="Edit Class"
-                            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                            onClick={() => {
+                              setSelectedClassId(String(c.id));
+                              setViewMode('list');
+                            }}
+                            title="View Class List"
+                            className="inline-flex items-center gap-1 rounded-md bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-600 cursor-pointer"
                           >
-                            <Pencil className="w-4 h-4" />
+                            <Users className="w-3.5 h-3.5" />
+                            <span>List</span>
                           </button>
+                          {canEditFee && (
+                            <button
+                              type="button"
+                              onClick={() => openEdit(c)}
+                              title="Edit Class"
+                              className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                          )}
                           {isAdmin && (
                             <button
                               type="button"
-                              onClick={() => handleDelete(c)}
+                              onClick={() => void handleDelete(c)}
                               title="Delete Class"
                               className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
                             >
@@ -208,14 +276,86 @@ export const ClassesView: React.FC<ClassesViewProps> = ({ user }) => {
                           )}
                         </div>
                       </td>
-                    )}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="no-print rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <label className="text-xs font-semibold text-slate-700 whitespace-nowrap">Select Class:</label>
+              <select
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_label} ({c.student_count} pupils)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16803C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#126830] cursor-pointer self-start sm:self-auto"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Print Class List</span>
+            </button>
+          </div>
+
+          <div className="print-container rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <SchoolReportHeader
+              title={`Class Register — ${selectedClass?.full_label ?? 'Class List'}`}
+              subtitle={
+                selectedClass
+                  ? `Class Teacher: ${selectedClass.class_teacher_name ?? 'Unassigned'} · Total Active Pupils: ${classRoster.length}`
+                  : undefined
+              }
+            />
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                    <th className="py-2.5 px-4">#</th>
+                    <th className="py-2.5 px-4">Student ID</th>
+                    <th className="py-2.5 px-4">Full Name</th>
+                    <th className="py-2.5 px-4">Gender</th>
+                    <th className="py-2.5 px-4">Guardian</th>
+                    <th className="py-2.5 px-4">Guardian Phone</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {classRoster.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
+                        No active students enrolled in this class yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    classRoster.map((st, idx) => (
+                      <tr key={st.id} className="hover:bg-slate-50/80">
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-600 tabular-nums">{idx + 1}</td>
+                        <td className="py-2.5 px-4 font-mono text-xs font-semibold text-blue-700">{st.admission_number}</td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">{st.full_name}</td>
+                        <td className="py-2.5 px-4 text-slate-700">{st.gender}</td>
+                        <td className="py-2.5 px-4 text-slate-700">{st.guardian_name}</td>
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-600">{st.guardian_phone}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       <Modal
         open={modalOpen}

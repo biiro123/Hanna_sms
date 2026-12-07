@@ -128,7 +128,7 @@ export function downloadReceiptPdf(
 
   // School Name, PO Box, Receipt Title Badge
   centeredText(cx, 696, 15, 'F2', 0.043, 0.306, 0.635, 'HANNA ISLAMIC PRIMARY SCHOOL');
-  centeredText(cx, 680, 9.5, 'F1', 0.32, 0.36, 0.42, 'P.O BOX 1, BUTALEJA');
+  centeredText(cx, 680, 9.5, 'F1', 0.32, 0.36, 0.42, 'P.O BOX 1, BUTALEJA UGANDA');
 
   // Official Receipt Label Box
   rectBox(cx - 105, 652, 210, 19, 0.92, 0.98, 0.94, 0.72, 0.89, 0.78);

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
 import type { AuthUser } from '../shared/types.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
 interface LoginScreenProps {
@@ -277,6 +278,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
           </form>
         )}
+
+        <div className="mt-5 pt-4 border-t border-slate-100">
+          <PWAInstallButton variant="login" />
+        </div>
       </div>
     </div>
   );
