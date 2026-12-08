@@ -9,7 +9,9 @@ import { ExpensesView } from './components/ExpensesView.tsx';
 import { FinanceSetupView, type FinanceSetupTab } from './components/FinanceSetupView.tsx';
 import { FinanceView } from './components/FinanceView.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
+import { OnlineChatPanel } from './components/OnlineChatPanel.tsx';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
+import { PublicWebsite, type PublicPageId } from './components/PublicWebsite.tsx';
 import { ReportCardsView } from './components/ReportCardsView.tsx';
 import { ReportsView, type ReportType } from './components/ReportsView.tsx';
 import { StaffPaymentsView, type StaffPaymentMode } from './components/StaffPaymentsView.tsx';
@@ -38,6 +40,7 @@ type QuickActionKind =
 export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [publicView, setPublicView] = useState<PublicPageId | 'login'>('home');
   const [activeModule, setActiveModule] = useState<SidebarPageId>('dashboard');
   const [quickAction, setQuickAction] = useState<QuickActionKind>(null);
 
@@ -62,6 +65,7 @@ export default function App() {
     } finally {
       setAuthToken(null);
       setUser(null);
+      setPublicView('home');
       setActiveModule('dashboard');
       setQuickAction(null);
     }
@@ -96,21 +100,35 @@ export default function App() {
   }
 
   if (!user) {
+    if (publicView === 'login') {
+      return (
+        <>
+          <LoginScreen
+            initialized={authStatus.initialized}
+            envPasscodeConfigured={authStatus.envPasscodeConfigured}
+            onBackToWebsite={() => setPublicView('home')}
+            onSetupComplete={() => {
+              setAuthStatus((prev) => ({
+                initialized: true,
+                envPasscodeConfigured: prev?.envPasscodeConfigured ?? false,
+              }));
+            }}
+            onAuthenticated={(authUser) => {
+              setUser(authUser);
+              setActiveModule('dashboard');
+            }}
+          />
+          <OfflineIndicator />
+        </>
+      );
+    }
+
     return (
       <>
-        <LoginScreen
-          initialized={authStatus.initialized}
-          envPasscodeConfigured={authStatus.envPasscodeConfigured}
-          onSetupComplete={() => {
-            setAuthStatus((prev) => ({
-              initialized: true,
-              envPasscodeConfigured: prev?.envPasscodeConfigured ?? false,
-            }));
-          }}
-          onAuthenticated={(authUser) => {
-            setUser(authUser);
-            setActiveModule('dashboard');
-          }}
+        <PublicWebsite
+          activePage={publicView}
+          onNavigatePage={(page) => setPublicView(page)}
+          onOpenLogin={() => setPublicView('login')}
         />
         <OfflineIndicator />
       </>
@@ -126,6 +144,7 @@ export default function App() {
   const canReportsFinance = hasPermission(user, 'reports_finance');
   const canReportsStudents = hasPermission(user, 'reports_students');
   const canUsers = hasPermission(user, 'users');
+  const canChat = hasPermission(user, 'chat');
   const canSystemGuide = hasPermission(user, 'system_guide');
 
   let safeModule: SidebarPageId = activeModule;
@@ -156,6 +175,7 @@ export default function App() {
   else if (activeModule === 'attendance-students' && !hasPermission(user, 'attendance_students'))
     safeModule = 'dashboard';
   else if (activeModule.startsWith('users-') && !canUsers) safeModule = 'dashboard';
+  else if (activeModule === 'chat' && !canChat) safeModule = 'dashboard';
   else if (activeModule === 'system-guide' && !canSystemGuide) safeModule = 'dashboard';
 
   const staffPaymentModeMap: Record<string, StaffPaymentMode> = {
@@ -320,6 +340,8 @@ export default function App() {
           }}
         />
       )}
+
+      {safeModule === 'chat' && canChat && <OnlineChatPanel mode="staff" user={user} />}
 
       {safeModule === 'system-guide' && canSystemGuide && <SystemGuideView />}
 

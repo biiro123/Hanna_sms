@@ -10,17 +10,21 @@ import {
   requirePermission,
   requireRole,
   signAuthToken,
+  verifyAuthToken,
   verifyEnvAdminPasscode,
   verifyPassword,
   type AuthenticatedRequest,
 } from './auth.ts';
+import { broadcastChatDelete, broadcastChatMessage } from './chatWs.ts';
 import {
   generateNextAdmissionNumber,
+  generateNextReceiptNumber,
   getDb,
   getKampalaDateAndTime,
   recalculateClassBalances,
   recalculateStudentBalance,
   recordActivityLog,
+  STUDENT_TOTAL_FEE_SQL,
 } from './db.ts';
 import {
   calculatePleResults,
@@ -30,10 +34,13 @@ import {
 } from '../src/shared/grading.ts';
 import { buildSystemManualPdfBytes } from '../src/shared/systemManualPdf.ts';
 import {
+  FEES_2027,
   getDefaultPermissionsForRole,
   hasPermission,
   normalizePermissions,
   type AuthUser,
+  type ChatMessage,
+  type ChatRoomId,
   type PermissionKey,
   type ReportCardSubjectRow,
   type StaffPayment,
@@ -296,6 +303,367 @@ export function createApiRouter(): Router {
 
   router.get('/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
     res.json({ user: req.authUser });
+  });
+
+  // ---------------- PUBLIC SCHOOL WEBSITE & ONLINE ADMISSIONS ----------------
+
+  router.get('/public/school-info', (_req, res) => {
+    const activeTermRow = db
+      .prepare("SELECT term_name, academic_year FROM school_terms WHERE status = 'Active' ORDER BY id DESC LIMIT 1")
+      .get() as { term_name: string; academic_year: string } | undefined;
+
+    const activeTerm = activeTermRow ? `${activeTermRow.term_name} ${activeTermRow.academic_year}` : 'Term 1 2027';
+
+    const activeStudents = (db.prepare("SELECT COUNT(*) AS count FROM students WHERE status = 'Active'").get() as { count: number }).count;
+    const staffCount = (db.prepare("SELECT COUNT(*) AS count FROM staff WHERE status = 'Active'").get() as { count: number }).count;
+    const classesCount = (db.prepare('SELECT COUNT(*) AS count FROM classes').get() as { count: number }).count;
+    const p7Div1Count = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM academic_marks am
+           JOIN students s ON s.id = am.student_id
+           JOIN classes c ON c.id = s.class_id
+           WHERE c.class_name = 'P7' AND am.division = 'Division 1'`
+        )
+        .get() as { count: number }
+    ).count;
+
+    const classes = db
+      .prepare(
+        `SELECT id, class_name, stream,
+                TRIM(class_name || ' ' || stream) AS full_label,
+                termly_tuition_fee,
+                boarding_tuition_fee
+         FROM classes
+         ORDER BY id ASC`
+      )
+      .all();
+
+    res.json({
+      school: {
+        name: 'Hanna Islamic Primary School',
+        motto: 'With Kuran We Live',
+        po_box: 'P.O Box 1, Butaleja, Uganda',
+        location: 'Muhula Road, Nampologoma, Butaleja District',
+        email: 'biiroasadi804@gmail.com',
+        phone: '+256706280591',
+        tiktok: 'hannaislamic2017',
+        active_term: activeTerm,
+        admission_fee_minimum: FEES_2027.ADMISSION_FEE,
+      },
+      stats: {
+        active_students: activeStudents,
+        staff_count: staffCount,
+        classes_count: classesCount,
+        ple_div1_count: p7Div1Count,
+      },
+      classes,
+    });
+  });
+
+  router.post('/public/admissions/upload', (req, res) => {
+    const { dataBase64 } = req.body ?? {};
+    if (typeof dataBase64 !== 'string' || dataBase64.length === 0) {
+      res.status(400).json({ error: 'Passport photo file data is required.' });
+      return;
+    }
+
+    const cleanedBase64 = dataBase64.includes(',') ? dataBase64.split(',').pop() || '' : dataBase64;
+    const buffer = Buffer.from(cleanedBase64, 'base64');
+
+    if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) {
+      res.status(400).json({ error: 'Passport photo must be under 3 MB.' });
+      return;
+    }
+
+    let ext = '';
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      ext = 'jpg';
+    } else if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      ext = 'png';
+    } else if (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      ext = 'webp';
+    } else {
+      res.status(400).json({ error: 'Passport photo must be a valid JPEG, PNG, or WebP image.' });
+      return;
+    }
+
+    const targetDir = path.resolve(UPLOADS_ROOT, 'student_photos');
+    fs.mkdirSync(targetDir, { recursive: true });
+    const fileName = `adm_${crypto.randomUUID()}.${ext}`;
+    const destPath = path.resolve(targetDir, fileName);
+    if (!destPath.startsWith(targetDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid upload path.' });
+      return;
+    }
+    fs.writeFileSync(destPath, buffer);
+    res.status(201).json({ path: `/api/uploads/student_photos/${fileName}` });
+  });
+
+  router.post('/public/admissions', (req, res) => {
+    const {
+      full_name,
+      gender,
+      date_of_birth,
+      class_id,
+      section_type,
+      include_lunch,
+      include_uniform,
+      include_admission,
+      guardian_name,
+      guardian_phone,
+      passport_photo,
+      amount_paid,
+      payment_method,
+      payment_reference,
+    } = req.body ?? {};
+
+    const cleanName = typeof full_name === 'string' ? full_name.trim() : '';
+    const cleanDob = typeof date_of_birth === 'string' ? date_of_birth.trim() : '';
+    const cleanGuardian = typeof guardian_name === 'string' ? guardian_name.trim() : '';
+    const cleanPhone = typeof guardian_phone === 'string' ? guardian_phone.trim() : '';
+    const cleanRef = typeof payment_reference === 'string' ? payment_reference.trim().slice(0, 60) : '';
+    const section: 'Day' | 'Boarding' = section_type === 'Boarding' ? 'Boarding' : 'Day';
+    const wantLunch = section === 'Day' && Boolean(include_lunch);
+    const wantUniform = Boolean(include_uniform);
+    const wantAdmission = include_admission === undefined ? true : Boolean(include_admission);
+    const cid = Number(class_id);
+    const paid = Math.round(Number(amount_paid) || 0);
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      res.status(400).json({ error: 'Learner full name is required (2-100 characters).' });
+      return;
+    }
+    if (gender !== 'Male' && gender !== 'Female') {
+      res.status(400).json({ error: 'Learner gender must be Male or Female.' });
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDob)) {
+      res.status(400).json({ error: 'Valid learner date of birth (YYYY-MM-DD) is required.' });
+      return;
+    }
+    if (!Number.isInteger(cid) || cid <= 0) {
+      res.status(400).json({ error: 'Please select the class for admission.' });
+      return;
+    }
+    if (cleanGuardian.length < 2 || cleanGuardian.length > 100) {
+      res.status(400).json({ error: 'Parent / Guardian full name is required.' });
+      return;
+    }
+    if (!/^[0-9+\-\s()]{6,25}$/.test(cleanPhone)) {
+      res.status(400).json({ error: 'Please enter a valid parent / guardian phone number.' });
+      return;
+    }
+    if (!['Mobile Money', 'Bank Deposit', 'Cash'].includes(payment_method)) {
+      res.status(400).json({ error: 'Payment method must be Mobile Money, Bank Deposit, or Cash.' });
+      return;
+    }
+    if (paid < FEES_2027.ADMISSION_FEE || paid > 50000000) {
+      res.status(400).json({
+        error: `Admission payment must be at least UGX ${FEES_2027.ADMISSION_FEE.toLocaleString('en-UG')} (2027 Admission Fee).`,
+      });
+      return;
+    }
+
+    const classRow = db
+      .prepare(
+        "SELECT id, TRIM(class_name || ' ' || stream) AS class_label, termly_tuition_fee, boarding_tuition_fee FROM classes WHERE id = ?"
+      )
+      .get(cid) as
+      | { id: number; class_label: string; termly_tuition_fee: number; boarding_tuition_fee: number }
+      | undefined;
+
+    if (!classRow) {
+      res.status(404).json({ error: 'Selected class does not exist.' });
+      return;
+    }
+
+    const baseTuition = section === 'Boarding' ? classRow.boarding_tuition_fee : classRow.termly_tuition_fee;
+    const expectedTotalFee =
+      baseTuition +
+      (wantLunch ? FEES_2027.LUNCH_FEE : 0) +
+      (wantUniform ? FEES_2027.UNIFORM_FEE : 0) +
+      (wantAdmission ? FEES_2027.ADMISSION_FEE : 0);
+
+    let safePhoto: string | null = null;
+    if (typeof passport_photo === 'string' && passport_photo.trim().length > 0) {
+      const match = /^\/api\/uploads\/student_photos\/(adm_[a-zA-Z0-9-]+\.(?:jpg|jpeg|png|webp))$/.exec(
+        passport_photo.trim()
+      );
+      if (match) {
+        const baseDir = path.resolve(UPLOADS_ROOT, 'student_photos');
+        const resolved = path.resolve(baseDir, match[1]);
+        if (resolved.startsWith(baseDir + path.sep) && fs.existsSync(resolved)) {
+          safePhoto = passport_photo.trim();
+        }
+      }
+    }
+
+    const { date: kampalaToday } = getKampalaDateAndTime();
+    const activeTermRow = db
+      .prepare("SELECT term_name, academic_year FROM school_terms WHERE status = 'Active' ORDER BY id DESC LIMIT 1")
+      .get() as { term_name: string; academic_year: string } | undefined;
+    const termYear = activeTermRow ? `${activeTermRow.term_name} ${activeTermRow.academic_year}` : 'Term 1 2027';
+
+    db.exec('BEGIN');
+    try {
+      const admissionNumber = generateNextAdmissionNumber(db);
+      const receiptNumber = generateNextReceiptNumber(db);
+
+      const stuRes = db
+        .prepare(
+          `INSERT INTO students (
+             admission_number, full_name, gender, date_of_birth, class_id,
+             section_type, include_lunch, include_uniform, include_admission,
+             guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`
+        )
+        .run(
+          admissionNumber,
+          cleanName,
+          gender,
+          cleanDob,
+          classRow.id,
+          section,
+          wantLunch ? 1 : 0,
+          wantUniform ? 1 : 0,
+          wantAdmission ? 1 : 0,
+          cleanGuardian,
+          cleanPhone,
+          kampalaToday,
+          safePhoto,
+          expectedTotalFee
+        );
+
+      const newStudentId = Number(stuRes.lastInsertRowid);
+      const optionLabels = [
+        `${section} Section`,
+        ...(wantLunch ? ['Lunch'] : []),
+        ...(wantUniform ? ['Uniform'] : []),
+        ...(wantAdmission ? ['Admission Fee'] : []),
+      ].join(', ');
+      const paymentNotes = cleanRef
+        ? `Online Admission 2027 (${optionLabels} · Ref: ${cleanRef})`
+        : `Online Admission 2027 (${optionLabels})`;
+
+      const payRes = db
+        .prepare(
+          `INSERT INTO finance_payments (
+             receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, recorded_by, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, 'Online Admission Portal', ?)`
+        )
+        .run(receiptNumber, newStudentId, termYear, paid, payment_method, kampalaToday, paymentNotes);
+
+      const newPaymentId = Number(payRes.lastInsertRowid);
+      const remainingBalance = recalculateStudentBalance(db, newStudentId);
+
+      recordActivityLog(db, {
+        user_id: null,
+        username: 'online_admission',
+        user_role: 'public',
+        action: 'ONLINE_ADMISSION',
+        module: 'finance',
+        target_id: receiptNumber,
+        details: `Online admission registered ${cleanName} (${admissionNumber}) into ${classRow.class_label} [${section}] with ${payment_method} payment of UGX ${paid.toLocaleString('en-UG')} (Receipt ${receiptNumber}).`,
+        ip_address: getClientIp(req),
+      });
+
+      db.exec('COMMIT');
+
+      const student = db
+        .prepare(
+          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
+                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+           FROM students s
+           JOIN classes c ON c.id = s.class_id
+           WHERE s.id = ?`
+        )
+        .get(newStudentId);
+
+      const payment = db
+        .prepare(
+          `SELECT fp.*, s.full_name AS student_name, s.admission_number,
+                  s.fee_balance AS student_balance,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
+                  COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
+                  TRIM(c.class_name || ' ' || c.stream) AS class_label
+           FROM finance_payments fp
+           JOIN students s ON s.id = fp.student_id
+           JOIN classes c ON c.id = s.class_id
+           WHERE fp.id = ?`
+        )
+        .get(newPaymentId);
+
+      res.status(201).json({
+        message: `${cleanName} has been officially registered (${section} Section) under Admission No. ${admissionNumber} and synced to the Bursary ledger.`,
+        student,
+        payment,
+        totals: {
+          termlyFee: expectedTotalFee,
+          totalPaid: paid,
+          balance: remainingBalance,
+        },
+      });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      const msg = err instanceof Error ? err.message : 'Unable to complete online admission.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  router.post('/public/contact', (req, res) => {
+    const { sender_name, sender_phone, sender_email, subject, message } = req.body ?? {};
+    const name = typeof sender_name === 'string' ? sender_name.trim() : '';
+    const phone = typeof sender_phone === 'string' ? sender_phone.trim() : '';
+    const email = typeof sender_email === 'string' ? sender_email.trim().slice(0, 120) : '';
+    const subj = typeof subject === 'string' ? subject.trim().slice(0, 120) : '';
+    const body = typeof message === 'string' ? message.trim().slice(0, 2000) : '';
+
+    if (name.length < 2 || name.length > 100) {
+      res.status(400).json({ error: 'Please provide your full name.' });
+      return;
+    }
+    if (!/^[0-9+\-\s()]{6,25}$/.test(phone)) {
+      res.status(400).json({ error: 'Please provide a valid phone number.' });
+      return;
+    }
+    if (subj.length < 2) {
+      res.status(400).json({ error: 'Please enter a subject for your inquiry.' });
+      return;
+    }
+    if (body.length < 5) {
+      res.status(400).json({ error: 'Please enter your message (at least 5 characters).' });
+      return;
+    }
+
+    const result = db
+      .prepare(
+        `INSERT INTO contact_inquiries (sender_name, sender_phone, sender_email, subject, message)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(name, phone, email, subj, body);
+
+    const newId = Number(result.lastInsertRowid);
+    recordActivityLog(db, {
+      user_id: null,
+      username: 'public_visitor',
+      user_role: 'public',
+      action: 'CONTACT_INQUIRY',
+      module: 'public',
+      target_id: String(newId),
+      details: `Received website inquiry "${subj}" from ${name} (${phone}).`,
+      ip_address: getClientIp(req),
+    });
+
+    res.status(201).json({
+      ok: true,
+      id: newId,
+      message: 'Thank you for contacting Hanna Islamic Primary School. Our administration office will reach out shortly.',
+    });
   });
 
   // ---------------- PORTAL USER ACCOUNTS & MODULE PERMISSIONS ----------------
@@ -645,7 +1013,7 @@ export function createApiRouter(): Router {
         .prepare(
           `SELECT s.*,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label,
-                  c.termly_tuition_fee AS termly_fee,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                   COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
            FROM students s
            JOIN classes c ON c.id = s.class_id
@@ -724,7 +1092,7 @@ export function createApiRouter(): Router {
         .prepare(
           `SELECT s.*,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label,
-                  c.termly_tuition_fee AS termly_fee,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                   COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
            FROM students s
            JOIN classes c ON c.id = s.class_id
@@ -778,6 +1146,10 @@ export function createApiRouter(): Router {
       gender,
       date_of_birth,
       class_id,
+      section_type,
+      include_lunch,
+      include_uniform,
+      include_admission,
       guardian_name,
       guardian_phone,
       admission_date,
@@ -794,13 +1166,20 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const classRow = db.prepare('SELECT id, termly_tuition_fee FROM classes WHERE id = ?').get(Number(class_id)) as
-      | { id: number; termly_tuition_fee: number }
+    const classRow = db
+      .prepare('SELECT id, termly_tuition_fee, boarding_tuition_fee FROM classes WHERE id = ?')
+      .get(Number(class_id)) as
+      | { id: number; termly_tuition_fee: number; boarding_tuition_fee: number }
       | undefined;
     if (!classRow) {
       res.status(400).json({ error: 'Selected class does not exist.' });
       return;
     }
+
+    const section: 'Day' | 'Boarding' = section_type === 'Boarding' ? 'Boarding' : 'Day';
+    const wantLunch = section === 'Day' && Boolean(include_lunch);
+    const wantUniform = Boolean(include_uniform);
+    const wantAdmission = Boolean(include_admission);
 
     const rawAdm = typeof admission_number === 'string' ? admission_number.trim() : '';
     const finalAdmissionNumber =
@@ -815,8 +1194,11 @@ export function createApiRouter(): Router {
     try {
       const result = db
         .prepare(
-          `INSERT INTO students (admission_number, full_name, gender, date_of_birth, class_id, guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO students (
+             admission_number, full_name, gender, date_of_birth, class_id,
+             section_type, include_lunch, include_uniform, include_admission,
+             guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
         )
         .run(
           finalAdmissionNumber,
@@ -824,15 +1206,20 @@ export function createApiRouter(): Router {
           gender,
           String(date_of_birth || '2014-01-01'),
           classRow.id,
+          section,
+          wantLunch ? 1 : 0,
+          wantUniform ? 1 : 0,
+          wantAdmission ? 1 : 0,
           String(guardian_name).trim(),
           String(guardian_phone).trim(),
           String(admission_date || new Date().toISOString().slice(0, 10)),
           safePhoto,
-          classRow.termly_tuition_fee,
           status === 'Inactive' ? 'Inactive' : 'Active'
         );
 
       const newId = Number(result.lastInsertRowid);
+      recalculateStudentBalance(db, newId);
+
       recordActivityLog(db, {
         user_id: req.authUser!.id || null,
         username: req.authUser!.username,
@@ -840,7 +1227,7 @@ export function createApiRouter(): Router {
         action: 'CREATE_STUDENT',
         module: 'students',
         target_id: String(newId),
-        details: `Registered student ${String(full_name).trim()} (${finalAdmissionNumber}).`,
+        details: `Registered student ${String(full_name).trim()} (${finalAdmissionNumber}, ${section} Section).`,
         ip_address: getClientIp(req),
       });
 
@@ -848,7 +1235,7 @@ export function createApiRouter(): Router {
         hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
       const created = db
         .prepare(
-          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, c.termly_tuition_fee AS termly_fee, 0 AS total_paid
+          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, ${STUDENT_TOTAL_FEE_SQL} AS termly_fee, 0 AS total_paid
            FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?`
         )
         .get(newId) as Record<string, unknown>;
@@ -867,7 +1254,15 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as
+      | {
+          id: number;
+          section_type?: 'Day' | 'Boarding';
+          include_lunch?: number;
+          include_uniform?: number;
+          include_admission?: number;
+        }
+      | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Student not found.' });
       return;
@@ -879,6 +1274,10 @@ export function createApiRouter(): Router {
       gender,
       date_of_birth,
       class_id,
+      section_type,
+      include_lunch,
+      include_uniform,
+      include_admission,
       guardian_name,
       guardian_phone,
       admission_date,
@@ -891,6 +1290,29 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const nextSection: 'Day' | 'Boarding' =
+      section_type === 'Boarding'
+        ? 'Boarding'
+        : section_type === 'Day'
+          ? 'Day'
+          : existing.section_type === 'Boarding'
+            ? 'Boarding'
+            : 'Day';
+    const nextLunch =
+      nextSection === 'Boarding'
+        ? 0
+        : include_lunch !== undefined
+          ? include_lunch
+            ? 1
+            : 0
+          : existing.include_lunch
+            ? 1
+            : 0;
+    const nextUniform =
+      include_uniform !== undefined ? (include_uniform ? 1 : 0) : existing.include_uniform ? 1 : 0;
+    const nextAdmission =
+      include_admission !== undefined ? (include_admission ? 1 : 0) : existing.include_admission ? 1 : 0;
+
     const safePhoto =
       typeof passport_photo === 'string' &&
       /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
@@ -901,6 +1323,7 @@ export function createApiRouter(): Router {
       db.prepare(
         `UPDATE students
          SET admission_number = ?, full_name = ?, gender = ?, date_of_birth = ?, class_id = ?,
+             section_type = ?, include_lunch = ?, include_uniform = ?, include_admission = ?,
              guardian_name = ?, guardian_phone = ?, admission_date = ?, passport_photo = ?, status = ?
          WHERE id = ?`
       ).run(
@@ -909,9 +1332,13 @@ export function createApiRouter(): Router {
         gender === 'Female' ? 'Female' : 'Male',
         String(date_of_birth || '2014-01-01'),
         Number(class_id),
+        nextSection,
+        nextLunch,
+        nextUniform,
+        nextAdmission,
         String(guardian_name).trim(),
         String(guardian_phone).trim(),
-        String(admission_date || '2026-02-01'),
+        String(admission_date || '2027-02-01'),
         safePhoto,
         status === 'Inactive' ? 'Inactive' : 'Active',
         id
@@ -926,7 +1353,7 @@ export function createApiRouter(): Router {
         action: 'UPDATE_STUDENT',
         module: 'students',
         target_id: String(id),
-        details: `Updated student profile for ${String(full_name).trim()} (${String(admission_number).trim()}).`,
+        details: `Updated student profile for ${String(full_name).trim()} (${String(admission_number).trim()}, ${nextSection} Section).`,
         ip_address: getClientIp(req),
       });
 
@@ -934,7 +1361,7 @@ export function createApiRouter(): Router {
         hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
       const updated = db
         .prepare(
-          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, c.termly_tuition_fee AS termly_fee,
+          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                   COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
            FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?`
         )
@@ -982,6 +1409,7 @@ export function createApiRouter(): Router {
                 c.class_teacher_id,
                 st.full_name AS class_teacher_name,
                 c.termly_tuition_fee,
+                c.boarding_tuition_fee,
                 COUNT(CASE WHEN s.status = 'Active' THEN 1 END) AS student_count
          FROM classes c
          LEFT JOIN staff st ON st.id = c.class_teacher_id
@@ -990,15 +1418,18 @@ export function createApiRouter(): Router {
          ORDER BY c.id ASC`
       )
       .all() as Array<Record<string, unknown>>;
-    const classes = rows.map((row) => (canSeeFees ? row : { ...row, termly_tuition_fee: 0 }));
+    const classes = rows.map((row) =>
+      canSeeFees ? row : { ...row, termly_tuition_fee: 0, boarding_tuition_fee: 0 }
+    );
     res.json({ classes });
   });
 
   router.post('/classes', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
-    const { class_name, stream, class_teacher_id, termly_tuition_fee } = req.body ?? {};
+    const { class_name, stream, class_teacher_id, termly_tuition_fee, boarding_tuition_fee } = req.body ?? {};
     const cleanName = typeof class_name === 'string' ? class_name.trim() : '';
     const cleanStream = typeof stream === 'string' ? stream.trim() : '';
     const fee = Math.max(0, Math.round(Number(termly_tuition_fee) || 0));
+    const boardingFee = Math.max(0, Math.round(Number(boarding_tuition_fee ?? 400000)));
 
     if (!cleanName) {
       res.status(400).json({ error: 'Class name is required.' });
@@ -1008,10 +1439,10 @@ export function createApiRouter(): Router {
     try {
       const result = db
         .prepare(
-          `INSERT INTO classes (class_name, stream, class_teacher_id, termly_tuition_fee)
-           VALUES (?, ?, ?, ?)`
+          `INSERT INTO classes (class_name, stream, class_teacher_id, termly_tuition_fee, boarding_tuition_fee)
+           VALUES (?, ?, ?, ?, ?)`
         )
-        .run(cleanName, cleanStream, class_teacher_id ? Number(class_teacher_id) : null, fee);
+        .run(cleanName, cleanStream, class_teacher_id ? Number(class_teacher_id) : null, fee, boardingFee);
 
       const newId = Number(result.lastInsertRowid);
       recordActivityLog(db, {
@@ -1021,14 +1452,14 @@ export function createApiRouter(): Router {
         action: 'CREATE_CLASS',
         module: 'classes',
         target_id: String(newId),
-        details: `Created class ${cleanName} ${cleanStream} with tuition UGX ${fee.toLocaleString('en-UG')}.`,
+        details: `Created class ${cleanName} ${cleanStream} (Day: UGX ${fee.toLocaleString('en-UG')}, Boarding: UGX ${boardingFee.toLocaleString('en-UG')}).`,
         ip_address: getClientIp(req),
       });
 
       const created = db
         .prepare(
           `SELECT c.id, c.class_name, c.stream, TRIM(c.class_name || ' ' || c.stream) AS full_label,
-                  c.class_teacher_id, st.full_name AS class_teacher_name, c.termly_tuition_fee, 0 AS student_count
+                  c.class_teacher_id, st.full_name AS class_teacher_name, c.termly_tuition_fee, c.boarding_tuition_fee, 0 AS student_count
            FROM classes c LEFT JOIN staff st ON st.id = c.class_teacher_id WHERE c.id = ?`
         )
         .get(newId);
@@ -1041,18 +1472,28 @@ export function createApiRouter(): Router {
   router.put('/classes/:id', requireAuth, requirePermission(['classes', 'finance']), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM classes WHERE id = ?').get(id) as
-      | { id: number; class_name: string; stream: string; class_teacher_id: number | null; termly_tuition_fee: number }
+      | {
+          id: number;
+          class_name: string;
+          stream: string;
+          class_teacher_id: number | null;
+          termly_tuition_fee: number;
+          boarding_tuition_fee: number;
+        }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Class not found.' });
       return;
     }
 
-    const { class_name, stream, class_teacher_id, termly_tuition_fee } = req.body ?? {};
+    const { class_name, stream, class_teacher_id, termly_tuition_fee, boarding_tuition_fee } = req.body ?? {};
     const canEditFee = hasPermission(req.authUser, 'finance');
     const fee = canEditFee
       ? Math.max(0, Math.round(Number(termly_tuition_fee ?? existing.termly_tuition_fee)))
       : existing.termly_tuition_fee;
+    const boardingFee = canEditFee
+      ? Math.max(0, Math.round(Number(boarding_tuition_fee ?? existing.boarding_tuition_fee ?? 400000)))
+      : existing.boarding_tuition_fee;
 
     // Users with 'classes' (or admin) can update class metadata; users with 'finance' can update tuition fee
     const canEditMeta = req.authUser!.role === 'admin' || hasPermission(req.authUser, 'classes');
@@ -1067,13 +1508,9 @@ export function createApiRouter(): Router {
 
     try {
       db.exec('BEGIN');
-      db.prepare('UPDATE classes SET class_name = ?, stream = ?, class_teacher_id = ?, termly_tuition_fee = ? WHERE id = ?').run(
-        nextName,
-        nextStream,
-        nextTeacher,
-        fee,
-        id
-      );
+      db.prepare(
+        'UPDATE classes SET class_name = ?, stream = ?, class_teacher_id = ?, termly_tuition_fee = ?, boarding_tuition_fee = ? WHERE id = ?'
+      ).run(nextName, nextStream, nextTeacher, fee, boardingFee, id);
       recalculateClassBalances(db, id);
       recordActivityLog(db, {
         user_id: req.authUser!.id || null,
@@ -1082,7 +1519,7 @@ export function createApiRouter(): Router {
         action: 'UPDATE_CLASS',
         module: 'classes',
         target_id: String(id),
-        details: `Updated class ${nextName} ${nextStream} (Tuition: UGX ${fee.toLocaleString('en-UG')}).`,
+        details: `Updated class ${nextName} ${nextStream} (Day: UGX ${fee.toLocaleString('en-UG')}, Boarding: UGX ${boardingFee.toLocaleString('en-UG')}).`,
         ip_address: getClientIp(req),
       });
       db.exec('COMMIT');
@@ -1090,7 +1527,7 @@ export function createApiRouter(): Router {
       const updated = db
         .prepare(
           `SELECT c.id, c.class_name, c.stream, TRIM(c.class_name || ' ' || c.stream) AS full_label,
-                  c.class_teacher_id, st.full_name AS class_teacher_name, c.termly_tuition_fee,
+                  c.class_teacher_id, st.full_name AS class_teacher_name, c.termly_tuition_fee, c.boarding_tuition_fee,
                   COUNT(CASE WHEN s.status = 'Active' THEN 1 END) AS student_count
            FROM classes c
            LEFT JOIN staff st ON st.id = c.class_teacher_id
@@ -1467,7 +1904,7 @@ export function createApiRouter(): Router {
       .prepare(
         `SELECT fp.*, s.full_name AS student_name, s.admission_number,
                 s.fee_balance AS student_balance,
-                c.termly_tuition_fee AS termly_fee,
+                ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                 COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
                 TRIM(c.class_name || ' ' || c.stream) AS class_label
          FROM finance_payments fp
@@ -1548,7 +1985,7 @@ export function createApiRouter(): Router {
       const created = db
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number, s.fee_balance AS student_balance,
-                  c.termly_tuition_fee AS termly_fee,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                   COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
            FROM finance_payments fp
@@ -1591,7 +2028,7 @@ export function createApiRouter(): Router {
       ).run(
         String(receipt_number).trim(),
         sid,
-        String(term_year || 'Term 2 2026').trim(),
+        String(term_year || 'Term 1 2027').trim(),
         amount,
         payment_method,
         String(payment_date || new Date().toISOString().slice(0, 10)),
@@ -1620,7 +2057,7 @@ export function createApiRouter(): Router {
       const updated = db
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number, s.fee_balance AS student_balance,
-                  c.termly_tuition_fee AS termly_fee,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                   COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
            FROM finance_payments fp
@@ -2086,7 +2523,8 @@ export function createApiRouter(): Router {
       .prepare(
         `SELECT s.id, s.admission_number, s.full_name, s.guardian_name, s.guardian_phone,
                 TRIM(c.class_name || ' ' || c.stream) AS class_label,
-                c.termly_tuition_fee AS termly_fee,
+                COALESCE(s.section_type, 'Day') AS section_type,
+                ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                 COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid,
                 s.fee_balance
          FROM students s
@@ -2445,8 +2883,11 @@ export function createApiRouter(): Router {
       ).run(cid, fcid, cleanTerm, amt);
 
       const cat = db.prepare('SELECT name FROM fee_categories WHERE id = ?').get(fcid) as { name: string } | undefined;
-      if (cat?.name === 'Tuition Fees') {
+      if (cat?.name === 'Day Section Tuition' || cat?.name === 'Tuition Fees') {
         db.prepare('UPDATE classes SET termly_tuition_fee = ? WHERE id = ?').run(amt, cid);
+        recalculateClassBalances(db, cid);
+      } else if (cat?.name === 'Boarding Section Tuition') {
+        db.prepare('UPDATE classes SET boarding_tuition_fee = ? WHERE id = ?').run(amt, cid);
         recalculateClassBalances(db, cid);
       }
 
@@ -2484,17 +2925,19 @@ export function createApiRouter(): Router {
   });
 
   router.post('/finance/assign-fees', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
-    const { class_id, termly_tuition_fee, student_ids } = req.body ?? {};
+    const { class_id, termly_tuition_fee, boarding_tuition_fee, student_ids } = req.body ?? {};
     const cid = Number(class_id);
     const fee = Math.max(0, Math.round(Number(termly_tuition_fee) || 0));
+    const boardingFee =
+      boarding_tuition_fee !== undefined ? Math.max(0, Math.round(Number(boarding_tuition_fee) || 0)) : null;
 
     if (!Number.isInteger(cid)) {
       res.status(400).json({ error: 'Valid class is required.' });
       return;
     }
 
-    const cls = db.prepare('SELECT id, class_name, stream FROM classes WHERE id = ?').get(cid) as
-      | { id: number; class_name: string; stream: string }
+    const cls = db.prepare('SELECT id, class_name, stream, boarding_tuition_fee FROM classes WHERE id = ?').get(cid) as
+      | { id: number; class_name: string; stream: string; boarding_tuition_fee: number }
       | undefined;
     if (!cls) {
       res.status(404).json({ error: 'Class not found.' });
@@ -2503,7 +2946,8 @@ export function createApiRouter(): Router {
 
     db.exec('BEGIN');
     try {
-      db.prepare('UPDATE classes SET termly_tuition_fee = ? WHERE id = ?').run(fee, cid);
+      const nextBoarding = boardingFee !== null ? boardingFee : cls.boarding_tuition_fee;
+      db.prepare('UPDATE classes SET termly_tuition_fee = ?, boarding_tuition_fee = ? WHERE id = ?').run(fee, nextBoarding, cid);
       const targetIds: number[] = Array.isArray(student_ids) && student_ids.length > 0
         ? student_ids.map(Number).filter(Number.isInteger)
         : (db.prepare('SELECT id FROM students WHERE class_id = ?').all(cid) as Array<{ id: number }>).map((s) => s.id);
@@ -2519,7 +2963,7 @@ export function createApiRouter(): Router {
         action: 'ASSIGN_FEES',
         module: 'finance',
         target_id: String(cid),
-        details: `Assigned fee UGX ${fee.toLocaleString('en-UG')} to ${targetIds.length} student(s) in ${cls.class_name} ${cls.stream}.`,
+        details: `Assigned fee (Day: UGX ${fee.toLocaleString('en-UG')}, Boarding: UGX ${nextBoarding.toLocaleString('en-UG')}) to ${targetIds.length} student(s) in ${cls.class_name} ${cls.stream}.`,
         ip_address: getClientIp(req),
       });
       db.exec('COMMIT');
@@ -2535,8 +2979,8 @@ export function createApiRouter(): Router {
   router.get('/reports/finance-collection', requireAuth, requirePermission('reports_finance'), (req, res) => {
     const mode = typeof req.query.mode === 'string' ? req.query.mode : 'daily';
     const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
-    const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 2 2026';
-    const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2026';
+    const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 1 2027';
+    const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2027';
 
     let whereSql = '';
     let param = '';
@@ -2582,8 +3026,8 @@ export function createApiRouter(): Router {
   router.get('/reports/expenses-summary', requireAuth, requirePermission('expenses'), (req, res) => {
     const mode = typeof req.query.mode === 'string' ? req.query.mode : 'daily';
     const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
-    const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 2 2026';
-    const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2026';
+    const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 1 2027';
+    const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2027';
 
     let rows: unknown[] = [];
     if (mode === 'daily') {
@@ -2794,9 +3238,10 @@ export function createApiRouter(): Router {
       .prepare(
         `SELECT s.id, s.admission_number, s.full_name, s.gender, s.date_of_birth,
                 s.class_id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                s.section_type, s.include_lunch, s.include_uniform, s.include_admission,
                 s.guardian_name, s.guardian_phone, s.admission_date, s.passport_photo,
                 s.fee_balance, s.status,
-                c.termly_tuition_fee AS termly_fee,
+                ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
                 COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid,
                 st.full_name AS class_teacher_name,
                 (SELECT COUNT(*) FROM students s2 WHERE s2.class_id = s.class_id AND s2.status = 'Active') AS class_size
@@ -2966,7 +3411,7 @@ export function createApiRouter(): Router {
     const studentId = Number(req.query.student_id);
     const termYear = typeof req.query.term_year === 'string' && req.query.term_year.trim()
       ? req.query.term_year.trim()
-      : 'Term 2 2026';
+      : 'Term 1 2027';
 
     if (!Number.isInteger(studentId) || studentId <= 0) {
       res.status(400).json({ error: 'Valid student_id is required.' });
@@ -2997,7 +3442,7 @@ export function createApiRouter(): Router {
     } = req.body ?? {};
 
     const studentId = Number(student_id);
-    const cleanTerm = typeof term_year === 'string' && term_year.trim() ? term_year.trim() : 'Term 2 2026';
+    const cleanTerm = typeof term_year === 'string' && term_year.trim() ? term_year.trim() : 'Term 1 2027';
     if (!Number.isInteger(studentId) || studentId <= 0) {
       res.status(400).json({ error: 'Valid student_id is required.' });
       return;
@@ -3955,6 +4400,156 @@ export function createApiRouter(): Router {
     res.setHeader('Content-Disposition', 'attachment; filename="hanna-sms-xampp.zip"');
     res.setHeader('Content-Length', String(zipBuffer.length));
     res.send(zipBuffer);
+  });
+
+  // ---------------- LIVE ONLINE CHAT (STAFF & PARENTS) ----------------
+
+  const resolveOptionalChatStaff = (authHeader?: string): AuthUser | null => {
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    const decoded = verifyAuthToken(token);
+    if (!decoded) return null;
+
+    if (decoded.id > 0) {
+      const row = db
+        .prepare('SELECT id, username, full_name, role, assigned_class, permissions, status FROM users WHERE id = ?')
+        .get(decoded.id) as
+        | {
+            id: number;
+            username: string;
+            full_name: string;
+            role: UserRole;
+            assigned_class: string | null;
+            permissions: string | null;
+            status: 'Active' | 'Inactive';
+          }
+        | undefined;
+      if (!row || row.status !== 'Active') return null;
+      const liveUser: AuthUser = {
+        id: row.id,
+        username: row.username,
+        full_name: row.full_name,
+        role: row.role,
+        assigned_class: row.assigned_class,
+        status: row.status,
+        permissions: normalizePermissions(row.permissions, row.role),
+      };
+      return hasPermission(liveUser, 'chat') ? liveUser : null;
+    }
+
+    const fallback: AuthUser = {
+      ...decoded,
+      permissions: normalizePermissions(decoded.permissions, decoded.role),
+    };
+    return hasPermission(fallback, 'chat') ? fallback : null;
+  };
+
+  const validChatRooms = new Set<ChatRoomId>(['parents-desk', 'bursar-fees', 'staff-lounge']);
+
+  router.get('/chat/messages', (req, res) => {
+    const requestedRoom = (typeof req.query.room === 'string' ? req.query.room.trim() : 'parents-desk') as ChatRoomId;
+    if (!validChatRooms.has(requestedRoom)) {
+      res.status(400).json({ error: 'Invalid chat room.' });
+      return;
+    }
+
+    const staffUser = resolveOptionalChatStaff(req.headers.authorization);
+    if (requestedRoom === 'staff-lounge' && !staffUser) {
+      res.status(403).json({ error: 'Staff authentication with chat permission is required for Staff Lounge.' });
+      return;
+    }
+
+    const messages = db
+      .prepare(
+        `SELECT id, room_id, sender_type, sender_user_id, sender_name, sender_role, sender_phone, student_ref, message, created_at
+         FROM chat_messages
+         WHERE room_id = ?
+         ORDER BY id DESC
+         LIMIT 80`
+      )
+      .all(requestedRoom) as unknown as ChatMessage[];
+
+    res.json({ room: requestedRoom, messages: messages.reverse() });
+  });
+
+  router.post('/chat/messages', (req, res) => {
+    const { room_id, sender_name, sender_phone, student_ref, message } = req.body ?? {};
+    const roomId = (typeof room_id === 'string' ? room_id.trim() : 'parents-desk') as ChatRoomId;
+    if (!validChatRooms.has(roomId)) {
+      res.status(400).json({ error: 'Invalid chat room.' });
+      return;
+    }
+
+    const staffUser = resolveOptionalChatStaff(req.headers.authorization);
+    if (roomId === 'staff-lounge' && !staffUser) {
+      res.status(403).json({ error: 'Only authenticated staff members can post in Staff Lounge.' });
+      return;
+    }
+
+    const text = typeof message === 'string' ? message.trim().slice(0, 1000) : '';
+    if (!text) {
+      res.status(400).json({ error: 'Message text is required.' });
+      return;
+    }
+
+    const staffRoleMap: Record<UserRole, string> = {
+      admin: 'Headteacher / Admin',
+      bursar: 'School Bursar',
+      teacher: 'Class Teacher',
+    };
+
+    const cleanParentName = typeof sender_name === 'string' ? sender_name.trim().slice(0, 60) : '';
+    if (!staffUser && cleanParentName.length < 2) {
+      res.status(400).json({ error: 'Please provide your name before sending a message.' });
+      return;
+    }
+
+    const finalSenderType: 'staff' | 'parent' = staffUser ? 'staff' : 'parent';
+    const finalSenderName = staffUser ? staffUser.full_name : cleanParentName;
+    const finalSenderRole = staffUser ? staffRoleMap[staffUser.role] : 'Parent / Guardian';
+    const finalPhone = !staffUser && typeof sender_phone === 'string' ? sender_phone.trim().slice(0, 25) : '';
+    const finalStudentRef = !staffUser && typeof student_ref === 'string' ? student_ref.trim().slice(0, 60) : '';
+
+    const insertRes = db
+      .prepare(
+        `INSERT INTO chat_messages (room_id, sender_type, sender_user_id, sender_name, sender_role, sender_phone, student_ref, message)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        roomId,
+        finalSenderType,
+        staffUser?.id || null,
+        finalSenderName,
+        finalSenderRole,
+        finalPhone,
+        finalStudentRef,
+        text
+      );
+
+    const saved = db
+      .prepare('SELECT * FROM chat_messages WHERE id = ?')
+      .get(Number(insertRes.lastInsertRowid)) as unknown as ChatMessage;
+
+    broadcastChatMessage(saved);
+    res.status(201).json({ message: saved });
+  });
+
+  router.delete('/chat/messages/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) {
+      res.status(400).json({ error: 'Invalid chat message ID.' });
+      return;
+    }
+    const existing = db.prepare('SELECT id, room_id FROM chat_messages WHERE id = ?').get(id) as
+      | { id: number; room_id: ChatRoomId }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Message not found.' });
+      return;
+    }
+    db.prepare('DELETE FROM chat_messages WHERE id = ?').run(id);
+    broadcastChatDelete(existing.id, existing.room_id);
+    res.json({ ok: true });
   });
 
   return router;

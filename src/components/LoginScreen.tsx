@@ -10,12 +10,14 @@ interface LoginScreenProps {
   envPasscodeConfigured: boolean;
   onAuthenticated: (user: AuthUser) => void;
   onSetupComplete: () => void;
+  onBackToWebsite?: () => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   initialized,
   onAuthenticated,
   onSetupComplete,
+  onBackToWebsite,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -80,6 +82,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   return (
     <div className="min-h-screen w-full bg-[#135332] flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-[440px] rounded-xl bg-white px-7 py-9 sm:px-10 sm:py-10 shadow-xl">
+        {onBackToWebsite && (
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={onBackToWebsite}
+              className="text-xs font-semibold text-[#0B63CE] hover:text-[#0952AD] cursor-pointer"
+            >
+              &larr; Back to School Website
+            </button>
+          </div>
+        )}
         {/* Institutional Header */}
         <div className="flex flex-col items-center text-center">
           <h1 className="font-display text-lg sm:text-[19px] font-extrabold tracking-tight text-slate-950 uppercase">

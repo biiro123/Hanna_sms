@@ -15,6 +15,7 @@ export type PermissionKey =
   | 'attendance_students'
   | 'staff_payments'
   | 'system_guide'
+  | 'chat'
   | 'users';
 
 export interface PermissionMeta {
@@ -110,6 +111,12 @@ export const PERMISSION_METADATA: PermissionMeta[] = [
     description: 'Access the sidebar System Guide, full PDF manual & offline bundle',
   },
   {
+    key: 'chat',
+    label: 'Online Chat (Staff & Parents)',
+    category: 'Reports & System',
+    description: 'Participate in real-time school chat rooms with staff and parents',
+  },
+  {
     key: 'users',
     label: 'Users & Audit Logs',
     category: 'Reports & System',
@@ -136,6 +143,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionKey[] {
       'report_cards',
       'attendance_teachers',
       'staff_payments',
+      'chat',
       'system_guide',
     ];
   }
@@ -148,6 +156,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionKey[] {
     'report_cards',
     'attendance_teachers',
     'attendance_students',
+    'chat',
     'system_guide',
   ];
 }
@@ -221,6 +230,7 @@ export interface SchoolClass {
   class_teacher_id: number | null;
   class_teacher_name: string | null;
   termly_tuition_fee: number;
+  boarding_tuition_fee: number;
   student_count: number;
 }
 
@@ -232,6 +242,10 @@ export interface Student {
   date_of_birth: string;
   class_id: number;
   class_label: string;
+  section_type?: 'Day' | 'Boarding';
+  include_lunch?: number | boolean;
+  include_uniform?: number | boolean;
+  include_admission?: number | boolean;
   guardian_name: string;
   guardian_phone: string;
   admission_date: string;
@@ -239,7 +253,78 @@ export interface Student {
   fee_balance: number;
   total_paid: number;
   termly_fee: number;
+  custom_fee?: number | null;
+  arrears_balance?: number;
+  current_term_fee?: number;
+  fee_notes?: string;
   status: 'Active' | 'Inactive';
+}
+
+export type PaymentCategory =
+  | 'Tuition Fees'
+  | 'Registration / Admission Fee'
+  | 'Lunch Fee'
+  | 'Uniform Fee'
+  | 'Tests & Exams'
+  | 'Other School Income';
+
+export interface PaymentAccountMeta {
+  category: PaymentCategory;
+  accountName: string;
+  defaultAmount?: number;
+  affectsFeeBalance: boolean;
+  description: string;
+}
+
+export const PAYMENT_ACCOUNT_META: PaymentAccountMeta[] = [
+  {
+    category: 'Tuition Fees',
+    accountName: 'School Fees Account',
+    affectsFeeBalance: true,
+    description: 'Day & Boarding termly tuition fees (credits student fee balance)',
+  },
+  {
+    category: 'Registration / Admission Fee',
+    accountName: 'Registration & Admission Account',
+    defaultAmount: 20000,
+    affectsFeeBalance: true,
+    description: 'New learner registration & admission fee (UGX 20,000)',
+  },
+  {
+    category: 'Lunch Fee',
+    accountName: 'Lunch & Feeding Account',
+    defaultAmount: 80000,
+    affectsFeeBalance: true,
+    description: 'Day Section school lunch & meals fee (UGX 80,000)',
+  },
+  {
+    category: 'Uniform Fee',
+    accountName: 'Uniforms Account',
+    defaultAmount: 50000,
+    affectsFeeBalance: true,
+    description: 'Official school uniform set fee (UGX 50,000)',
+  },
+  {
+    category: 'Tests & Exams',
+    accountName: 'Tests & Examinations Account',
+    affectsFeeBalance: false,
+    description: 'Assessment, test, and mock examination collections (separate account)',
+  },
+  {
+    category: 'Other School Income',
+    accountName: 'Other Bursary Income Account',
+    affectsFeeBalance: false,
+    description: 'Miscellaneous bursary receipts (counted separately from tuition)',
+  },
+];
+
+export const FEE_BALANCE_CATEGORIES: PaymentCategory[] = PAYMENT_ACCOUNT_META
+  .filter((m) => m.affectsFeeBalance)
+  .map((m) => m.category);
+
+export function getAccountNameForCategory(category: string | undefined | null): string {
+  const matched = PAYMENT_ACCOUNT_META.find((m) => m.category === category);
+  return matched ? matched.accountName : 'School Fees Account';
 }
 
 export interface FinancePayment {
@@ -250,6 +335,8 @@ export interface FinancePayment {
   admission_number: string;
   class_label: string;
   term_year: string;
+  payment_category?: PaymentCategory;
+  account_name?: string;
   amount_paid: number;
   payment_method: 'Cash' | 'Mobile Money' | 'Bank Deposit';
   payment_date: string;
@@ -307,10 +394,31 @@ export interface ActivityLog {
   created_at: string;
 }
 
+export interface DashboardRevenueCategoryItem {
+  category: PaymentCategory;
+  account_name: string;
+  tx_count: number;
+  total: number;
+  affects_fee_balance: boolean;
+}
+
+export interface FinanceLedgerSummary {
+  total_collected: number;
+  total_fee_account_collected: number;
+  total_expected_fees: number;
+  total_outstanding_fees: number;
+  receipt_count: number;
+  by_category: DashboardRevenueCategoryItem[];
+}
+
 export interface DashboardSummary {
   total_active_students: number;
   total_staff: number;
   total_fees_collected: number | null;
+  total_expected_fees: number | null;
+  total_outstanding_fees: number | null;
+  grand_total_revenue: number | null;
+  revenue_by_category: DashboardRevenueCategoryItem[];
   total_expenses: number | null;
   net_balance: number | null;
   p7_candidates_count: number;
@@ -483,5 +591,93 @@ export interface StudentAttendanceRecord {
   remarks: string;
 }
 
+export const FEES_2027 = {
+  LUNCH_FEE: 80000,
+  UNIFORM_FEE: 50000,
+  ADMISSION_FEE: 20000,
+  DAY_NURSERY: 100000,
+  DAY_P1_P3: 120000,
+  DAY_P4_P6: 150000,
+  DAY_P7: 180000,
+  DAY_TAHFIZ: 150000,
+  BOARDING_NURSERY_P6: 400000,
+  BOARDING_P7: 450000,
+  BOARDING_TAHFIZ: 400000,
+} as const;
+
+export interface PublicClassOption {
+  id: number;
+  class_name: string;
+  stream: string;
+  full_label: string;
+  termly_tuition_fee: number;
+  boarding_tuition_fee: number;
+}
+
+export interface PublicSchoolInfo {
+  school: {
+    name: string;
+    motto: string;
+    po_box: string;
+    location: string;
+    email: string;
+    phone: string;
+    tiktok: string;
+    active_term: string;
+    admission_fee_minimum: number;
+  };
+  stats: {
+    active_students: number;
+    staff_count: number;
+    classes_count: number;
+    ple_div1_count: number;
+  };
+  classes: PublicClassOption[];
+}
+
+export interface PublicAdmissionResult {
+  message: string;
+  student: Student;
+  payment: FinancePayment | null;
+  payments?: FinancePayment[];
+  totals: {
+    termlyFee: number;
+    totalPaid: number;
+    balance: number;
+  };
+}
+
+export interface TermRolloverRecord {
+  id: number;
+  term_year: string;
+  rolled_students: number;
+  total_arrears_carried: number;
+  total_new_fees_demanded: number;
+  executed_by: string;
+  created_at: string;
+}
+
+export type ChatRoomId = 'parents-desk' | 'bursar-fees' | 'staff-lounge';
+
+export interface ChatMessage {
+  id: number;
+  room_id: ChatRoomId;
+  sender_type: 'staff' | 'parent';
+  sender_user_id: number | null;
+  sender_name: string;
+  sender_role: string;
+  sender_phone?: string;
+  student_ref?: string;
+  message: string;
+  created_at: string;
+}
+
+export interface ChatPresenceUser {
+  clientId: string;
+  senderType: 'staff' | 'parent';
+  name: string;
+  role: string;
+  roomId: ChatRoomId;
+}
 
 

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <rect width="240" height="240" rx="16" fill="#ECFDF5"/>
+  <circle cx="120" cy="86" r="38" fill="#16803C"/>
+  <path d="M52,205 C52,158 84,136 120,136 C156,136 188,158 188,205" fill="#16803C"/>
+  <text x="120" y="228" font-family="sans-serif" font-size="12" font-weight="700" fill="#135332" text-anchor="middle">LEARNER PASSPORT</text>
+</svg>

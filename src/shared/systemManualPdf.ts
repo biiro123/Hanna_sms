@@ -160,6 +160,19 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
       'Audit Logs: Open Users -> Audit Logs to filter and export CSV security trails of logins, permission changes, fee receipts, staff payments, attendance, and marks.',
     ],
   },
+  {
+    heading: '12. Public School Website, Media Archive & Online Admissions',
+    paragraphs: [
+      'Visitors and parents arrive at the Hanna Islamic Primary School public website featuring Home, About, Portfolio, Gallery, Contact, and Online Admission pages—each carrying a Login button in the top-right corner for staff access—paired with structured media folders under assets/images (staff/, students/, campus & pupil photos).',
+    ],
+    steps: [
+      'Top-Right Login Button: Click Login in the top-right corner of Home, About, Portfolio, Gallery, Contact, or Online Admission anytime to open the private Staff Login portal (and click Back to School Website to return).',
+      'School Media Folders (assets/images): Visit Gallery to filter campus, classroom, mosque, sports, and pupil photos or browse the assets/images directory tree (staff/, students/, bg1, pupils, play, g2, mosque, post, logo).',
+      'Online Learner Admission & Fee Amount: Open Online Admission (or click Apply Now from any class row on the About page). Choose the Class Applying For to display that class Termly Tuition Fee in UGX automatically, optionally upload a pupil passport photo, and enter the Amount Paying Now (full tuition or initial deposit) plus Payment Method.',
+      'Automatic Student Registration, Bursary Update & Parent Receipt: Submitting the Online Admission form automatically creates the learner active record (HMS/YEAR/XXX), posts the payment into the Bursary Tuition & Fee Ledger (recorded as Online Admission Portal), recalculates balances, and immediately gives the parent a printable and PDF Official Admission & Payment Receipt.',
+      'Contact Page Inquiries: Parents can submit inquiries directly from the Contact page to the Butaleja administration office.',
+    ],
+  },
 ];
 
 /**

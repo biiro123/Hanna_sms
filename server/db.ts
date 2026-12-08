@@ -25,6 +25,8 @@ export function getDb(): DatabaseSync {
 
   initSchema(db);
   seedDatabaseIfEmpty(db);
+  ensure2027FeesStructure(db);
+  ensureChatReady(db);
 
   dbInstance = db;
   return db;
@@ -66,6 +68,7 @@ function initSchema(db: DatabaseSync): void {
       stream TEXT NOT NULL DEFAULT '',
       class_teacher_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
       termly_tuition_fee INTEGER NOT NULL DEFAULT 0,
+      boarding_tuition_fee INTEGER NOT NULL DEFAULT 400000,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(class_name, stream)
     );
@@ -81,6 +84,14 @@ function initSchema(db: DatabaseSync): void {
       guardian_phone TEXT NOT NULL,
       admission_date TEXT NOT NULL,
       passport_photo TEXT,
+      section_type TEXT NOT NULL DEFAULT 'Day',
+      include_lunch INTEGER NOT NULL DEFAULT 0,
+      include_uniform INTEGER NOT NULL DEFAULT 0,
+      include_admission INTEGER NOT NULL DEFAULT 0,
+      custom_fee INTEGER,
+      arrears_balance INTEGER NOT NULL DEFAULT 0,
+      payment_baseline_paid INTEGER NOT NULL DEFAULT 0,
+      fee_notes TEXT NOT NULL DEFAULT '',
       fee_balance INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -91,6 +102,7 @@ function initSchema(db: DatabaseSync): void {
       receipt_number TEXT NOT NULL UNIQUE,
       student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
       term_year TEXT NOT NULL,
+      payment_category TEXT NOT NULL DEFAULT 'Tuition Fees',
       amount_paid INTEGER NOT NULL CHECK (amount_paid > 0),
       payment_method TEXT NOT NULL CHECK (payment_method IN ('Cash', 'Mobile Money', 'Bank Deposit')),
       payment_date TEXT NOT NULL,
@@ -163,16 +175,52 @@ function initSchema(db: DatabaseSync): void {
     db.exec('ALTER TABLE staff ADD COLUMN passport_photo TEXT');
   }
 
+  const classCols = db.prepare('PRAGMA table_info(classes)').all() as Array<{ name: string }>;
+  const classColNames = new Set(classCols.map((c) => c.name));
+  if (!classColNames.has('boarding_tuition_fee')) {
+    db.exec('ALTER TABLE classes ADD COLUMN boarding_tuition_fee INTEGER NOT NULL DEFAULT 400000');
+  }
+
   const studentCols = db.prepare('PRAGMA table_info(students)').all() as Array<{ name: string }>;
   const studentColNames = new Set(studentCols.map((c) => c.name));
   if (!studentColNames.has('passport_photo')) {
     db.exec('ALTER TABLE students ADD COLUMN passport_photo TEXT');
+  }
+  if (!studentColNames.has('section_type')) {
+    db.exec("ALTER TABLE students ADD COLUMN section_type TEXT NOT NULL DEFAULT 'Day'");
+  }
+  if (!studentColNames.has('include_lunch')) {
+    db.exec('ALTER TABLE students ADD COLUMN include_lunch INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!studentColNames.has('include_uniform')) {
+    db.exec('ALTER TABLE students ADD COLUMN include_uniform INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!studentColNames.has('include_admission')) {
+    db.exec('ALTER TABLE students ADD COLUMN include_admission INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!studentColNames.has('custom_fee')) {
+    db.exec('ALTER TABLE students ADD COLUMN custom_fee INTEGER');
+  }
+  if (!studentColNames.has('arrears_balance')) {
+    db.exec('ALTER TABLE students ADD COLUMN arrears_balance INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!studentColNames.has('payment_baseline_paid')) {
+    db.exec('ALTER TABLE students ADD COLUMN payment_baseline_paid INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!studentColNames.has('fee_notes')) {
+    db.exec("ALTER TABLE students ADD COLUMN fee_notes TEXT NOT NULL DEFAULT ''");
   }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   const userColNames = new Set(userCols.map((c) => c.name));
   if (!userColNames.has('permissions')) {
     db.exec('ALTER TABLE users ADD COLUMN permissions TEXT');
+  }
+
+  const payCols = db.prepare('PRAGMA table_info(finance_payments)').all() as Array<{ name: string }>;
+  const payColNames = new Set(payCols.map((c) => c.name));
+  if (!payColNames.has('payment_category')) {
+    db.exec("ALTER TABLE finance_payments ADD COLUMN payment_category TEXT NOT NULL DEFAULT 'Tuition Fees'");
   }
 
   db.exec(`
@@ -234,7 +282,7 @@ function initSchema(db: DatabaseSync): void {
       class_teacher_name TEXT NOT NULL DEFAULT '',
       headteacher_comment TEXT NOT NULL DEFAULT '',
       headteacher_name TEXT NOT NULL DEFAULT 'Mr. Ssemakula David',
-      next_term_begins TEXT NOT NULL DEFAULT '2026-09-07',
+      next_term_begins TEXT NOT NULL DEFAULT '2027-05-24',
       class_position TEXT NOT NULL DEFAULT '',
       conduct TEXT NOT NULL DEFAULT 'Good',
       updated_by TEXT NOT NULL DEFAULT '',
@@ -295,6 +343,40 @@ function initSchema(db: DatabaseSync): void {
       remarks TEXT NOT NULL DEFAULT '',
       UNIQUE(student_id, attendance_date)
     );
+
+    CREATE TABLE IF NOT EXISTS contact_inquiries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_name TEXT NOT NULL,
+      sender_phone TEXT NOT NULL,
+      sender_email TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'New' CHECK (status IN ('New', 'Reviewed')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      room_id TEXT NOT NULL CHECK (room_id IN ('parents-desk', 'bursar-fees', 'staff-lounge')),
+      sender_type TEXT NOT NULL CHECK (sender_type IN ('staff', 'parent')),
+      sender_user_id INTEGER,
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      sender_phone TEXT NOT NULL DEFAULT '',
+      student_ref TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS term_rollovers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      term_year TEXT NOT NULL,
+      rolled_students INTEGER NOT NULL DEFAULT 0,
+      total_arrears_carried INTEGER NOT NULL DEFAULT 0,
+      total_new_fees_demanded INTEGER NOT NULL DEFAULT 0,
+      executed_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   seedSetupTablesIfEmpty(db);
@@ -303,7 +385,7 @@ function initSchema(db: DatabaseSync): void {
 function seedSetupTablesIfEmpty(db: DatabaseSync): void {
   const yrCount = (db.prepare('SELECT COUNT(*) AS count FROM academic_years').get() as { count: number }).count;
   if (yrCount === 0) {
-    db.prepare("INSERT INTO academic_years (year_name, status) VALUES ('2025', 'Inactive'), ('2026', 'Active')").run();
+    db.prepare("INSERT INTO academic_years (year_name, status) VALUES ('2026', 'Inactive'), ('2027', 'Active')").run();
   }
 
   const termCount = (db.prepare('SELECT COUNT(*) AS count FROM school_terms').get() as { count: number }).count;
@@ -311,9 +393,9 @@ function seedSetupTablesIfEmpty(db: DatabaseSync): void {
     const insertTerm = db.prepare(
       'INSERT INTO school_terms (term_name, academic_year, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)'
     );
-    insertTerm.run('Term 1', '2026', '2026-02-02', '2026-05-01', 'Inactive');
-    insertTerm.run('Term 2', '2026', '2026-05-18', '2026-08-21', 'Active');
-    insertTerm.run('Term 3', '2026', '2026-09-07', '2026-12-04', 'Inactive');
+    insertTerm.run('Term 1', '2027', '2027-02-01', '2027-05-07', 'Active');
+    insertTerm.run('Term 2', '2027', '2027-05-24', '2027-08-27', 'Inactive');
+    insertTerm.run('Term 3', '2027', '2027-09-13', '2027-12-03', 'Inactive');
   }
 
   const catCount = (db.prepare('SELECT COUNT(*) AS count FROM fee_categories').get() as { count: number }).count;
@@ -321,25 +403,29 @@ function seedSetupTablesIfEmpty(db: DatabaseSync): void {
     const insertCat = db.prepare(
       'INSERT INTO fee_categories (name, description, default_amount, status) VALUES (?, ?, ?, ?)'
     );
-    insertCat.run('Tuition Fees', 'Core termly academic tuition', 450000, 'Active');
-    insertCat.run('UNEB PLE Registration', 'Primary Seven national examination registration', 65000, 'Active');
-    insertCat.run('Meals & Kitchen Welfare', 'School breakfast and lunch contribution', 80000, 'Active');
-    insertCat.run('Uniform & Sports Wear', 'School uniform and PE attire', 55000, 'Active');
+    insertCat.run('Day Section Tuition', 'Nursery 100k, P.1-3 120k, P.4-6 150k, P.7 180k (No exam/test/development fees)', 120000, 'Active');
+    insertCat.run('Boarding Section Tuition', 'Nursery-P.6 & Tahfiz 400k, P.7 450k (No development fees)', 400000, 'Active');
+    insertCat.run('Lunch Fee', 'Optional Day Section lunch fee (UGX 80,000)', 80000, 'Active');
+    insertCat.run('Uniform Fee', 'Official school uniform set (UGX 50,000)', 50000, 'Active');
+    insertCat.run('Admission Fee', 'New learner registration & admission fee (UGX 20,000)', 20000, 'Active');
   }
 
   const fsCount = (db.prepare('SELECT COUNT(*) AS count FROM fee_structures').get() as { count: number }).count;
   if (fsCount === 0) {
-    const tuitionCat = db.prepare("SELECT id FROM fee_categories WHERE name = 'Tuition Fees'").get() as { id: number } | undefined;
-    const allClasses = db.prepare('SELECT id, termly_tuition_fee FROM classes').all() as Array<{
+    const dayCat = db.prepare("SELECT id FROM fee_categories WHERE name = 'Day Section Tuition'").get() as { id: number } | undefined;
+    const boardingCat = db.prepare("SELECT id FROM fee_categories WHERE name = 'Boarding Section Tuition'").get() as { id: number } | undefined;
+    const allClasses = db.prepare('SELECT id, termly_tuition_fee, boarding_tuition_fee FROM classes').all() as Array<{
       id: number;
       termly_tuition_fee: number;
+      boarding_tuition_fee: number;
     }>;
-    if (tuitionCat && allClasses.length > 0) {
+    if (allClasses.length > 0) {
       const insertFs = db.prepare(
-        "INSERT OR IGNORE INTO fee_structures (class_id, fee_category_id, term_year, amount) VALUES (?, ?, 'Term 2 2026', ?)"
+        "INSERT OR IGNORE INTO fee_structures (class_id, fee_category_id, term_year, amount) VALUES (?, ?, 'Term 1 2027', ?)"
       );
       for (const c of allClasses) {
-        insertFs.run(c.id, tuitionCat.id, c.termly_tuition_fee);
+        if (dayCat) insertFs.run(c.id, dayCat.id, c.termly_tuition_fee);
+        if (boardingCat) insertFs.run(c.id, boardingCat.id, c.boarding_tuition_fee);
       }
     }
   }
@@ -590,11 +676,63 @@ export function generateNextAdmissionNumber(db: DatabaseSync): string {
   return candidate;
 }
 
+export function generateNextReceiptNumber(db: DatabaseSync): string {
+  const year = new Date().getFullYear();
+  const prefix = `RCT-${year}-`;
+  const rows = db
+    .prepare('SELECT receipt_number FROM finance_payments WHERE receipt_number LIKE ?')
+    .all(`${prefix}%`) as Array<{ receipt_number: string }>;
+
+  let maxNum = 1000;
+  for (const r of rows) {
+    const tail = r.receipt_number.slice(prefix.length);
+    const parsed = Number.parseInt(tail, 10);
+    if (Number.isFinite(parsed) && parsed > maxNum) {
+      maxNum = parsed;
+    }
+  }
+
+  let candidateNum = maxNum + 1;
+  let candidate = `${prefix}${candidateNum}`;
+  const checkStmt = db.prepare('SELECT 1 FROM finance_payments WHERE receipt_number = ?');
+  while (checkStmt.get(candidate)) {
+    candidateNum += 1;
+    candidate = `${prefix}${candidateNum}`;
+  }
+  return candidate;
+}
+
+export const STUDENT_CURRENT_TERM_FEE_SQL = `COALESCE(
+  s.custom_fee,
+  (
+    CASE WHEN COALESCE(s.section_type, 'Day') = 'Boarding' THEN c.boarding_tuition_fee ELSE c.termly_tuition_fee END
+    + (CASE WHEN COALESCE(s.include_lunch, 0) = 1 AND COALESCE(s.section_type, 'Day') = 'Day' THEN 80000 ELSE 0 END)
+    + (CASE WHEN COALESCE(s.include_uniform, 0) = 1 THEN 50000 ELSE 0 END)
+    + (CASE WHEN COALESCE(s.include_admission, 0) = 1 THEN 20000 ELSE 0 END)
+  )
+)`;
+
+export const STUDENT_TOTAL_FEE_SQL = `(COALESCE(s.arrears_balance, 0) + ${STUDENT_CURRENT_TERM_FEE_SQL})`;
+
+export const FEE_PAID_SUBQUERY_SQL = `COALESCE((
+  SELECT SUM(fp_paid.amount_paid)
+  FROM finance_payments fp_paid
+  WHERE fp_paid.student_id = s.id
+    AND COALESCE(fp_paid.payment_category, 'Tuition Fees') IN (
+      'Tuition Fees',
+      'Registration / Admission Fee',
+      'Lunch Fee',
+      'Uniform Fee'
+    )
+), 0)`;
+
+export const STUDENT_CYCLE_PAID_SQL = `MAX(0, ${FEE_PAID_SUBQUERY_SQL} - COALESCE(s.payment_baseline_paid, 0))`;
+
 export function recalculateStudentBalance(db: DatabaseSync, studentId: number): number {
   const row = db
     .prepare(
-      `SELECT c.termly_tuition_fee AS fee,
-              COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS paid
+      `SELECT ${STUDENT_TOTAL_FEE_SQL} AS fee,
+              ${STUDENT_CYCLE_PAID_SQL} AS paid
        FROM students s
        JOIN classes c ON c.id = s.class_id
        WHERE s.id = ?`
@@ -605,6 +743,44 @@ export function recalculateStudentBalance(db: DatabaseSync, studentId: number): 
   const balance = Math.max(0, row.fee - row.paid);
   db.prepare('UPDATE students SET fee_balance = ? WHERE id = ?').run(balance, studentId);
   return balance;
+}
+
+export function rollForwardStudentAccount(
+  db: DatabaseSync,
+  studentId: number,
+  opts?: { clearCustomFee?: boolean }
+): { arrearsCarried: number; allTimePaid: number } {
+  const row = db
+    .prepare(
+      `SELECT ${STUDENT_TOTAL_FEE_SQL} AS fee,
+              ${FEE_PAID_SUBQUERY_SQL} AS all_paid,
+              COALESCE(s.payment_baseline_paid, 0) AS baseline
+       FROM students s
+       JOIN classes c ON c.id = s.class_id
+       WHERE s.id = ?`
+    )
+    .get(studentId) as { fee: number; all_paid: number; baseline: number } | undefined;
+
+  if (!row) return { arrearsCarried: 0, allTimePaid: 0 };
+
+  const cyclePaid = Math.max(0, row.all_paid - row.baseline);
+  const outstanding = Math.max(0, row.fee - cyclePaid);
+
+  if (opts?.clearCustomFee) {
+    db.prepare(
+      `UPDATE students
+       SET arrears_balance = ?, payment_baseline_paid = ?, custom_fee = NULL
+       WHERE id = ?`
+    ).run(outstanding, row.all_paid, studentId);
+  } else {
+    db.prepare(
+      `UPDATE students
+       SET arrears_balance = ?, payment_baseline_paid = ?
+       WHERE id = ?`
+    ).run(outstanding, row.all_paid, studentId);
+  }
+
+  return { arrearsCarried: outstanding, allTimePaid: row.all_paid };
 }
 
 export function recalculateClassBalances(db: DatabaseSync, classId: number): void {
@@ -675,23 +851,24 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
       staffIdMap.set(row.staff_id, row.id);
     }
 
-    // 2. Seed Classes (Nursery/Baby/Middle/Top through P7 Blue & Red)
+    // 2. Seed Classes (Nursery, Tahfiz, P1–P7 with 2027 Day & Boarding Fees)
     const insertClass = db.prepare(
-      `INSERT INTO classes (class_name, stream, class_teacher_id, termly_tuition_fee)
-       VALUES (?, ?, ?, ?)`
+      `INSERT INTO classes (class_name, stream, class_teacher_id, termly_tuition_fee, boarding_tuition_fee)
+       VALUES (?, ?, ?, ?, ?)`
     );
-    const classSeeds: Array<[string, string, number | null, number]> = [
-      ['Baby Class', 'Sunbeam', null, 320000],
-      ['Middle Class', 'Star', null, 340000],
-      ['Top Class', 'Crest', null, 360000],
-      ['P1', 'North', null, 380000],
-      ['P2', 'North', null, 380000],
-      ['P3', 'East', null, 400000],
-      ['P4', 'West', null, 420000],
-      ['P5', 'East', staffIdMap.get('STF-006') ?? null, 450000],
-      ['P6', 'North', staffIdMap.get('STF-005') ?? null, 480000],
-      ['P7', 'Blue', staffIdMap.get('STF-003') ?? null, 550000],
-      ['P7', 'Red', staffIdMap.get('STF-004') ?? null, 550000],
+    const classSeeds: Array<[string, string, number | null, number, number]> = [
+      ['Baby Class', 'Sunbeam', null, 100000, 400000],
+      ['Middle Class', 'Star', null, 100000, 400000],
+      ['Top Class', 'Crest', null, 100000, 400000],
+      ['Tahfiz', 'Quran', null, 150000, 400000],
+      ['P1', 'North', null, 120000, 400000],
+      ['P2', 'North', null, 120000, 400000],
+      ['P3', 'East', null, 120000, 400000],
+      ['P4', 'West', null, 150000, 400000],
+      ['P5', 'East', staffIdMap.get('STF-006') ?? null, 150000, 400000],
+      ['P6', 'North', staffIdMap.get('STF-005') ?? null, 150000, 400000],
+      ['P7', 'Blue', staffIdMap.get('STF-003') ?? null, 180000, 450000],
+      ['P7', 'Red', staffIdMap.get('STF-004') ?? null, 180000, 450000],
     ];
     for (const c of classSeeds) {
       insertClass.run(...c);
@@ -857,6 +1034,164 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
       action: 'DATABASE_SEEDED',
       module: 'system',
       details: 'Initialized HANNA SMS database with 11 classes, 7 staff, 16 students, 16 fee receipts, 6 expenses, and 15 exam records.',
+    });
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function ensureChatReady(db: DatabaseSync): void {
+  const msgCount = (db.prepare('SELECT COUNT(*) AS count FROM chat_messages').get() as { count: number }).count;
+  if (msgCount === 0) {
+    const insertMsg = db.prepare(
+      `INSERT INTO chat_messages (room_id, sender_type, sender_user_id, sender_name, sender_role, sender_phone, student_ref, message)
+       VALUES (?, ?, NULL, ?, ?, '', '', ?)`
+    );
+    insertMsg.run(
+      'parents-desk',
+      'staff',
+      'Mr. Ssemakula David',
+      'Headteacher',
+      'As-salamu alaykum Parents & Guardians! Welcome to the Hanna Islamic Primary School Live Help Desk. Admissions for 2027 (Nursery, Tahfiz to P.7 — Day & Boarding) are open. Ask any question here.'
+    );
+    insertMsg.run(
+      'bursar-fees',
+      'staff',
+      'Ms. Namukasa Esther',
+      'Bursar',
+      'Welcome to the Fees & Admissions Support channel. Day Tuition starts at UGX 100,000 (Nursery) and Boarding from UGX 400,000, with no exam, test, or development fees. Share your receipt reference if you need balance verification.'
+    );
+    insertMsg.run(
+      'staff-lounge',
+      'staff',
+      'Mr. Ssemakula David',
+      'Headteacher',
+      'Staff Lounge active: Teachers and Bursar can coordinate daily roll calls, 40%/60% report cards, and parent desk inquiries in real time.'
+    );
+  }
+
+  // Ensure existing staff accounts receive the 'chat' permission once
+  const existingUsers = db
+    .prepare('SELECT id, permissions FROM users WHERE permissions IS NOT NULL')
+    .all() as Array<{ id: number; permissions: string }>;
+  const updUser = db.prepare('UPDATE users SET permissions = ? WHERE id = ?');
+  for (const u of existingUsers) {
+    try {
+      const parsed = JSON.parse(u.permissions) as unknown;
+      if (Array.isArray(parsed) && !parsed.includes('chat') && !parsed.includes('_chat_removed')) {
+        parsed.push('chat');
+        updUser.run(JSON.stringify(parsed), u.id);
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+}
+
+
+function get2027FeesForClassName(className: string): { day: number; boarding: number } {
+  const norm = className.trim().toLowerCase();
+  if (norm.includes('baby') || norm.includes('middle') || norm.includes('top') || norm.includes('nursery')) {
+    return { day: 100000, boarding: 400000 };
+  }
+  if (norm === 'p1' || norm === 'p2' || norm === 'p3' || norm === 'p.1' || norm === 'p.2' || norm === 'p.3') {
+    return { day: 120000, boarding: 400000 };
+  }
+  if (norm === 'p4' || norm === 'p5' || norm === 'p6' || norm === 'p.4' || norm === 'p.5' || norm === 'p.6') {
+    return { day: 150000, boarding: 400000 };
+  }
+  if (norm === 'p7' || norm === 'p.7') {
+    return { day: 180000, boarding: 450000 };
+  }
+  if (norm.includes('tahfiz')) {
+    return { day: 150000, boarding: 400000 };
+  }
+  return { day: 150000, boarding: 400000 };
+}
+
+function ensure2027FeesStructure(db: DatabaseSync): void {
+  const has2027 = db.prepare("SELECT 1 FROM academic_years WHERE year_name = '2027'").get();
+  if (has2027) {
+    return;
+  }
+
+  db.exec('BEGIN');
+  try {
+    // Activate 2027 Academic Year & Terms
+    db.exec("UPDATE academic_years SET status = 'Inactive'");
+    db.prepare("INSERT OR IGNORE INTO academic_years (year_name, status) VALUES ('2027', 'Active')").run();
+    db.exec("UPDATE academic_years SET status = 'Active' WHERE year_name = '2027'");
+
+    db.exec("UPDATE school_terms SET status = 'Inactive'");
+    const insertTerm = db.prepare(
+      'INSERT OR IGNORE INTO school_terms (term_name, academic_year, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)'
+    );
+    insertTerm.run('Term 1', '2027', '2027-02-01', '2027-05-07', 'Active');
+    insertTerm.run('Term 2', '2027', '2027-05-24', '2027-08-27', 'Inactive');
+    insertTerm.run('Term 3', '2027', '2027-09-13', '2027-12-03', 'Inactive');
+    db.exec("UPDATE school_terms SET status = 'Active' WHERE term_name = 'Term 1' AND academic_year = '2027'");
+
+    // Ensure Tahfiz stream exists
+    db.prepare(
+      "INSERT OR IGNORE INTO classes (class_name, stream, class_teacher_id, termly_tuition_fee, boarding_tuition_fee) VALUES ('Tahfiz', 'Quran', NULL, 150000, 400000)"
+    ).run();
+
+    // Update all classes to official 2027 Day & Boarding tuition
+    const allClasses = db.prepare('SELECT id, class_name FROM classes').all() as Array<{
+      id: number;
+      class_name: string;
+    }>;
+    const updClass = db.prepare('UPDATE classes SET termly_tuition_fee = ?, boarding_tuition_fee = ? WHERE id = ?');
+    for (const c of allClasses) {
+      const fees = get2027FeesForClassName(c.class_name);
+      updClass.run(fees.day, fees.boarding, c.id);
+    }
+
+    // Replace legacy fee categories with clean 2027 fee structure categories
+    db.exec('DELETE FROM fee_structures');
+    db.exec('DELETE FROM fee_categories');
+
+    const insertCat = db.prepare(
+      'INSERT INTO fee_categories (name, description, default_amount, status) VALUES (?, ?, ?, ?)'
+    );
+    insertCat.run('Day Section Tuition', 'Nursery 100k, P.1-3 120k, P.4-6 150k, P.7 180k (No exam/test/development fees)', 120000, 'Active');
+    insertCat.run('Boarding Section Tuition', 'Nursery-P.6 & Tahfiz 400k, P.7 450k (No development fees)', 400000, 'Active');
+    insertCat.run('Lunch Fee', 'Optional Day Section lunch fee (UGX 80,000)', 80000, 'Active');
+    insertCat.run('Uniform Fee', 'Official school uniform set (UGX 50,000)', 50000, 'Active');
+    insertCat.run('Admission Fee', 'New learner registration & admission fee (UGX 20,000)', 20000, 'Active');
+
+    const dayCat = db.prepare("SELECT id FROM fee_categories WHERE name = 'Day Section Tuition'").get() as { id: number } | undefined;
+    const boardingCat = db.prepare("SELECT id FROM fee_categories WHERE name = 'Boarding Section Tuition'").get() as { id: number } | undefined;
+
+    const insertFs = db.prepare(
+      "INSERT OR IGNORE INTO fee_structures (class_id, fee_category_id, term_year, amount) VALUES (?, ?, 'Term 1 2027', ?)"
+    );
+    const updatedClasses = db.prepare('SELECT id, termly_tuition_fee, boarding_tuition_fee FROM classes').all() as Array<{
+      id: number;
+      termly_tuition_fee: number;
+      boarding_tuition_fee: number;
+    }>;
+    for (const cls of updatedClasses) {
+      if (dayCat) insertFs.run(cls.id, dayCat.id, cls.termly_tuition_fee);
+      if (boardingCat) insertFs.run(cls.id, boardingCat.id, cls.boarding_tuition_fee);
+    }
+
+    // Recalculate active student balances against updated 2027 fees
+    const students = db.prepare('SELECT id FROM students').all() as Array<{ id: number }>;
+    for (const s of students) {
+      recalculateStudentBalance(db, s.id);
+    }
+
+    recordActivityLog(db, {
+      user_id: null,
+      username: 'system',
+      user_role: 'system',
+      action: 'FEES_2027_MIGRATION',
+      module: 'finance',
+      details: 'Applied Academic Year 2027 Day & Boarding Fees Structure (Nursery-P7 & Tahfiz; zero exam/test/development fees).',
     });
 
     db.exec('COMMIT');

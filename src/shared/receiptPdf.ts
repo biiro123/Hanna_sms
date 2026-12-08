@@ -146,8 +146,20 @@ export function downloadReceiptPdf(
   centeredText(cx, 680, 9.5, 'F1', 0.32, 0.36, 0.42, 'P.O BOX 1, BUTALEJA UGANDA');
 
   // Official Receipt Label Box
-  rectBox(cx - 105, 652, 210, 19, 0.92, 0.98, 0.94, 0.72, 0.89, 0.78);
-  centeredText(cx, 658.5, 8.5, 'F2', 0.06, 0.45, 0.25, 'OFFICIAL SCHOOL PAYMENT RECEIPT');
+  const isAdmissionReceipt =
+    receipt.recorded_by === 'Online Admission Portal' ||
+    receipt.notes.toLowerCase().includes('online admission');
+  rectBox(cx - 125, 652, 250, 19, 0.92, 0.98, 0.94, 0.72, 0.89, 0.78);
+  centeredText(
+    cx,
+    658.5,
+    8.5,
+    'F2',
+    0.06,
+    0.45,
+    0.25,
+    isAdmissionReceipt ? 'OFFICIAL ADMISSION & PAYMENT RECEIPT' : 'OFFICIAL SCHOOL PAYMENT RECEIPT'
+  );
 
   // Dashed horizontal line
   cmds.push(`${strokeRgb(0.8, 0.84, 0.88)} 0.8 w [4 3] 0 d ${cardX + 20} 638 m ${cardX + cardW - 20} 638 l S [] 0 d`);

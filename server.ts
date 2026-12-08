@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { attachChatWebSocketServer } from './server/chatWs.ts';
 import { createApiRouter } from './server/routes.ts';
 import { getDb } from './server/db.ts';
 
@@ -16,6 +17,9 @@ async function startServer() {
 
   app.use(express.json({ limit: '10mb' }));
   app.use('/api', createApiRouter());
+
+  // Attach real-time WebSocket server for Staff & Parent chat on /ws/chat
+  attachChatWebSocketServer(httpServer);
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');

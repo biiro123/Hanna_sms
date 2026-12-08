@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <path id="iconArcOuter" d="M 118 246 A 138 138 0 0 1 394 246" />
+    <path id="iconArcInner" d="M 148 246 A 108 108 0 0 1 364 246" />
+    <path id="iconRibbonTop" d="M 122 394 Q 256 422 390 394" />
+    <path id="iconRibbonSub" d="M 136 424 Q 256 452 376 424" />
+  </defs>
+
+  <!-- Rounded Branded App Icon Backdrop -->
+  <rect width="512" height="512" rx="96" fill="#FFFFFF" />
+  <rect x="14" y="14" width="484" height="484" rx="84" fill="#FFFFFF" stroke="#16B98C" stroke-width="10" />
+
+  <!-- Official Circular School Crest -->
+  <circle cx="256" cy="246" r="196" fill="#FFFFFF" stroke="#1B512D" stroke-width="7" />
+  <circle cx="256" cy="246" r="181" fill="none" stroke="#1B512D" stroke-width="8" />
+
+  <!-- Arched School Name -->
+  <text fill="#1B512D" font-size="27" font-weight="800" font-family="Arial, Helvetica, sans-serif" letter-spacing="1.4">
+    <textPath href="#iconArcOuter" startOffset="50%" text-anchor="middle">HANNA ISLAMIC</textPath>
+  </text>
+  <text fill="#1B512D" font-size="22.5" font-weight="800" font-family="Arial, Helvetica, sans-serif" letter-spacing="1.1">
+    <textPath href="#iconArcInner" startOffset="50%" text-anchor="middle">PRIMARY SCHOOL</textPath>
+  </text>
+
+  <!-- Left: Crescent & 5-Point Star -->
+  <path d="M 188 225 A 45 45 0 1 0 188 307 A 33 35 0 1 1 188 225 Z" fill="#1B512D" />
+  <polygon points="195,244 200,258 215,259 203,268 207,282 195,274 183,282 187,268 175,259 190,258" fill="#1B512D" />
+
+  <!-- Right: Framed Open Quran on Rehal Stand -->
+  <ellipse cx="328" cy="270" rx="68" ry="48" fill="#F9FAF8" stroke="#4B5563" stroke-width="5.5" />
+  <path d="M 288 286 L 368 310 M 368 286 L 288 310" stroke="#6B3A19" stroke-width="8.5" stroke-linecap="round" />
+  <path d="M 274 252 Q 301 236 328 254 Q 355 236 382 252 L 376 284 Q 352 271 328 286 Q 304 271 280 284 Z" fill="#8B4D20" stroke="#4A250C" stroke-width="3.5" stroke-linejoin="round" />
+  <path d="M 280 247 Q 304 232 328 249 Q 352 232 376 247 L 371 278 Q 349 265 328 280 Q 307 265 285 278 Z" fill="#FFFDF5" stroke="#78350F" stroke-width="3" stroke-linejoin="round" />
+  <line x1="328" y1="249" x2="328" y2="281" stroke="#78350F" stroke-width="3" />
+
+  <!-- Bottom Curved Scroll Ribbon -->
+  <path d="M 48 358 L 114 371 L 114 422 L 52 409 L 74 384 Z" fill="#FFFFFF" stroke="#1B512D" stroke-width="5.5" stroke-linejoin="round" />
+  <path d="M 464 358 L 398 371 L 398 422 L 460 409 L 438 384 Z" fill="#FFFFFF" stroke="#1B512D" stroke-width="5.5" stroke-linejoin="round" />
+  <polygon points="96,418 114,422 114,436" fill="#1B512D" />
+  <polygon points="416,418 398,422 398,436" fill="#1B512D" />
+  <path d="M 96 358 Q 256 392 416 358 L 416 436 Q 256 470 96 436 Z" fill="#FFFFFF" stroke="#1B512D" stroke-width="6" stroke-linejoin="round" />
+  <text fill="#1B512D" font-size="24" font-weight="800" font-family="Arial, Helvetica, sans-serif">
+    <textPath href="#iconRibbonTop" startOffset="50%" text-anchor="middle">With Kuran We Live</textPath>
+  </text>
+  <text fill="#1B512D" font-size="25" font-weight="700" font-family="Tahoma, Arial, sans-serif">
+    <textPath href="#iconRibbonSub" startOffset="50%" text-anchor="middle">نحي بالقرآن</textPath>
+  </text>
+</svg>

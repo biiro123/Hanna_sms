@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   Receipt,
   School,
   Shield,
@@ -74,6 +75,7 @@ export type SidebarPageId =
   | 'users-add'
   | 'users-manage'
   | 'users-logs'
+  | 'chat'
   | 'system-guide';
 
 export type ModuleId = SidebarPageId;
@@ -234,6 +236,7 @@ function getSectionKeyForPage(page: SidebarPageId): string | null {
 
 function getPageTitle(page: SidebarPageId): string {
   if (page === 'dashboard') return 'Dashboard';
+  if (page === 'chat') return 'Online Chat · Staff & Parents';
   if (page === 'system-guide') return 'System Guide & PDF Manual';
   for (const section of SIDEBAR_SECTIONS) {
     const found = section.items.find((i) => i.id === page);
@@ -338,6 +341,23 @@ export const AppShell: React.FC<AppShellProps> = ({
         </button>
       )}
 
+      {/* Online Live Chat (Staff & Parents) */}
+      {hasPermission(user, 'chat') && (
+        <button
+          type="button"
+          onClick={() => handleNavClick('chat')}
+          title={isCollapsed ? 'Online Chat' : undefined}
+          className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-bold tracking-wide transition-colors cursor-pointer ${
+            activeModule === 'chat'
+              ? 'bg-[#16803C] text-white'
+              : 'text-white/90 hover:bg-white/15 hover:text-white'
+          }`}
+        >
+          <MessageSquare className="w-4 h-4 shrink-0" />
+          {!isCollapsed && <span>Online Chat</span>}
+        </button>
+      )}
+
       {/* Grouped Accordion Sections */}
       {visibleSections.map((section) => {
         const Icon = section.icon;
@@ -419,7 +439,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#EEF2F6] text-slate-900 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-gradient-to-br from-[#E6F2FF] via-[#ECFDF5]/65 to-[#EEF2F6] text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Persistent Collapsible Blue Left Sidebar */}
       <aside
         className={`no-print hidden lg:flex flex-col shrink-0 bg-[#0B63CE] text-white transition-all duration-200 max-h-screen sticky top-0 ${

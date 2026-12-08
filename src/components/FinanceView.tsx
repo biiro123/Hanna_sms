@@ -334,7 +334,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
                         <p>{p.payment_method}</p>
-                        <p className="text-slate-400">By {p.recorded_by}</p>
+                        <p className={p.recorded_by === 'Online Admission Portal' ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                          By {p.recorded_by}
+                        </p>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
                         {formatUgx(p.amount_paid)}
