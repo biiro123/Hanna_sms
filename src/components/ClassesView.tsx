@@ -2,7 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, Printer, Trash2, Users } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type { AuthUser, SchoolClass, StaffMember, Student } from '../shared/types.ts';
+import {
+  hasPermission,
+  type AuthUser,
+  type SchoolClass,
+  type StaffMember,
+  type Student,
+} from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolReportHeader } from './SchoolReportHeader.tsx';
 
@@ -51,8 +57,9 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
   const [tuitionFee, setTuitionFee] = useState('450000');
 
   const isAdmin = user.role === 'admin';
-  const canEditFee = user.role === 'admin' || user.role === 'bursar';
-  const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
+  const canEditClass = isAdmin || hasPermission(user, 'classes') || hasPermission(user, 'finance');
+  const canEditFee = isAdmin || hasPermission(user, 'finance');
+  const isFinanceAuthorized = hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
 
   useEffect(() => {
     setViewMode(initialMode);
@@ -190,7 +197,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
             <button
               type="button"
               onClick={openCreate}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add Class</span>
@@ -254,7 +261,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                             <Users className="w-3.5 h-3.5" />
                             <span>List</span>
                           </button>
-                          {canEditFee && (
+                          {canEditClass && (
                             <button
                               type="button"
                               onClick={() => openEdit(c)}
@@ -421,14 +428,15 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                 required
                 min={0}
                 step={5000}
+                disabled={!canEditFee && Boolean(editing)}
                 value={tuitionFee}
                 onChange={(e) => setTuitionFee(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono disabled:bg-slate-100 focus:border-blue-700 focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}

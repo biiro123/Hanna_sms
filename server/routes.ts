@@ -7,6 +7,7 @@ import {
   getClientIp,
   hashPassword,
   requireAuth,
+  requirePermission,
   requireRole,
   signAuthToken,
   verifyEnvAdminPasscode,
@@ -28,17 +29,21 @@ import {
   scoreToPleGrade,
 } from '../src/shared/grading.ts';
 import { buildSystemManualPdfBytes } from '../src/shared/systemManualPdf.ts';
-import type {
-  AuthUser,
-  ReportCardSubjectRow,
-  StaffPayment,
-  StaffPaymentDemandSummary,
-  Student,
-  StudentAttendanceRecord,
-  StudentReportCard,
-  StudentReportCardResponse,
-  TeacherAttendanceRecord,
-  UserRole,
+import {
+  getDefaultPermissionsForRole,
+  hasPermission,
+  normalizePermissions,
+  type AuthUser,
+  type PermissionKey,
+  type ReportCardSubjectRow,
+  type StaffPayment,
+  type StaffPaymentDemandSummary,
+  type Student,
+  type StudentAttendanceRecord,
+  type StudentReportCard,
+  type StudentReportCardResponse,
+  type TeacherAttendanceRecord,
+  type UserRole,
 } from '../src/shared/types.ts';
 
 export function createApiRouter(): Router {
@@ -106,16 +111,18 @@ export function createApiRouter(): Router {
     db.exec('BEGIN');
     try {
       const insertUser = db.prepare(
-        `INSERT INTO users (username, full_name, role, password_hash, assigned_class, status)
-         VALUES (?, ?, ?, ?, ?, 'Active')`
+        `INSERT INTO users (username, full_name, role, password_hash, assigned_class, permissions, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'Active')`
       );
 
+      const adminPermissions = getDefaultPermissionsForRole('admin');
       const adminResult = insertUser.run(
         cleanUsername,
         cleanFullName,
         'admin',
         hashPassword(adminPassword),
-        'All Classes'
+        'All Classes',
+        JSON.stringify(adminPermissions)
       );
 
       if (provisionStaffAccounts) {
@@ -124,14 +131,16 @@ export function createApiRouter(): Router {
           'Ms. Namukasa Esther',
           'bursar',
           hashPassword(bursarPassword),
-          'Finance Office'
+          'Finance Office',
+          JSON.stringify(getDefaultPermissionsForRole('bursar'))
         );
         insertUser.run(
           'teacher',
           'Mrs. Nakato Grace',
           'teacher',
           hashPassword(teacherPassword),
-          'P7 Blue'
+          'P7 Blue',
+          JSON.stringify(getDefaultPermissionsForRole('teacher'))
         );
       }
 
@@ -142,6 +151,7 @@ export function createApiRouter(): Router {
         role: 'admin',
         assigned_class: 'All Classes',
         status: 'Active',
+        permissions: adminPermissions,
       };
 
       recordActivityLog(db, {
@@ -189,6 +199,7 @@ export function createApiRouter(): Router {
         role: 'admin',
         assigned_class: 'All Classes',
         status: 'Active',
+        permissions: getDefaultPermissionsForRole('admin'),
       };
       recordActivityLog(db, {
         user_id: null,
@@ -204,7 +215,7 @@ export function createApiRouter(): Router {
     }
 
     const userRow = db
-      .prepare('SELECT id, username, full_name, role, password_hash, assigned_class, status FROM users WHERE username = ?')
+      .prepare('SELECT id, username, full_name, role, password_hash, assigned_class, permissions, status FROM users WHERE username = ?')
       .get(cleanUsername) as
       | {
           id: number;
@@ -213,6 +224,7 @@ export function createApiRouter(): Router {
           role: UserRole;
           password_hash: string;
           assigned_class: string | null;
+          permissions: string | null;
           status: 'Active' | 'Inactive';
         }
       | undefined;
@@ -252,6 +264,7 @@ export function createApiRouter(): Router {
       role: userRow.role,
       assigned_class: userRow.assigned_class,
       status: userRow.status,
+      permissions: normalizePermissions(userRow.permissions, userRow.role),
     };
 
     recordActivityLog(db, {
@@ -285,17 +298,46 @@ export function createApiRouter(): Router {
     res.json({ user: req.authUser });
   });
 
-  // ---------------- PORTAL USER ACCOUNTS (ADMIN ONLY) ----------------
+  // ---------------- PORTAL USER ACCOUNTS & MODULE PERMISSIONS ----------------
 
-  router.get('/users', requireAuth, requireRole(['admin']), (_req, res) => {
-    const users = db
-      .prepare('SELECT id, username, full_name, role, assigned_class, status, created_at FROM users ORDER BY id ASC')
-      .all();
-    res.json({ users });
+  const formatUserRow = (row: {
+    id: number;
+    username: string;
+    full_name: string;
+    role: UserRole;
+    assigned_class: string | null;
+    permissions: string | null;
+    status: 'Active' | 'Inactive';
+    created_at: string;
+  }) => ({
+    id: row.id,
+    username: row.username,
+    full_name: row.full_name,
+    role: row.role,
+    assigned_class: row.assigned_class,
+    status: row.status,
+    created_at: row.created_at,
+    permissions: normalizePermissions(row.permissions, row.role),
   });
 
-  router.post('/users', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
-    const { username, full_name, role, password, assigned_class } = req.body ?? {};
+  router.get('/users', requireAuth, requirePermission('users'), (_req, res) => {
+    const rows = db
+      .prepare('SELECT id, username, full_name, role, assigned_class, permissions, status, created_at FROM users ORDER BY id ASC')
+      .all() as Array<{
+      id: number;
+      username: string;
+      full_name: string;
+      role: UserRole;
+      assigned_class: string | null;
+      permissions: string | null;
+      status: 'Active' | 'Inactive';
+      created_at: string;
+    }>;
+    res.json({ users: rows.map(formatUserRow) });
+  });
+
+  router.post('/users', requireAuth, requirePermission('users'), (req: AuthenticatedRequest, res) => {
+    const { username, full_name, role, password, assigned_class, permissions } = req.body ?? {};
     const cleanUsername = typeof username === 'string' ? username.trim().toLowerCase() : '';
     const cleanFullName = typeof full_name === 'string' ? full_name.trim() : '';
 
@@ -316,18 +358,21 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const assignedPermissions: PermissionKey[] = normalizePermissions(permissions, role as UserRole);
+
     try {
       const result = db
         .prepare(
-          `INSERT INTO users (username, full_name, role, password_hash, assigned_class, status)
-           VALUES (?, ?, ?, ?, ?, 'Active')`
+          `INSERT INTO users (username, full_name, role, password_hash, assigned_class, permissions, status)
+           VALUES (?, ?, ?, ?, ?, ?, 'Active')`
         )
         .run(
           cleanUsername,
           cleanFullName,
           role,
           hashPassword(password),
-          typeof assigned_class === 'string' ? assigned_class.trim() : null
+          typeof assigned_class === 'string' ? assigned_class.trim() : null,
+          JSON.stringify(assignedPermissions)
         );
 
       const newId = Number(result.lastInsertRowid);
@@ -338,36 +383,67 @@ export function createApiRouter(): Router {
         action: 'CREATE_USER',
         module: 'users',
         target_id: String(newId),
-        details: `Created ${role} login account "${cleanUsername}" for ${cleanFullName}.`,
+        details: `Created ${role} login account "${cleanUsername}" for ${cleanFullName} with ${assignedPermissions.length} assigned module permissions.`,
         ip_address: getClientIp(req),
       });
 
       const created = db
-        .prepare('SELECT id, username, full_name, role, assigned_class, status, created_at FROM users WHERE id = ?')
-        .get(newId);
-      res.status(201).json({ user: created });
+        .prepare('SELECT id, username, full_name, role, assigned_class, permissions, status, created_at FROM users WHERE id = ?')
+        .get(newId) as {
+        id: number;
+        username: string;
+        full_name: string;
+        role: UserRole;
+        assigned_class: string | null;
+        permissions: string | null;
+        status: 'Active' | 'Inactive';
+        created_at: string;
+      };
+      res.status(201).json({ user: formatUserRow(created) });
     } catch {
       res.status(409).json({ error: `Username "${cleanUsername}" already exists.` });
     }
   });
 
-  router.patch('/users/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.patch('/users/:id', requireAuth, requirePermission('users'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) {
       res.status(400).json({ error: 'Invalid user ID.' });
       return;
     }
-    const existing = db.prepare('SELECT id, username, role, status FROM users WHERE id = ?').get(id) as
-      | { id: number; username: string; role: UserRole; status: string }
+    const existing = db
+      .prepare('SELECT id, username, role, assigned_class, permissions, status FROM users WHERE id = ?')
+      .get(id) as
+      | {
+          id: number;
+          username: string;
+          role: UserRole;
+          assigned_class: string | null;
+          permissions: string | null;
+          status: string;
+        }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'User account not found.' });
       return;
     }
 
-    const { status, role, assigned_class, new_password } = req.body ?? {};
-    const nextRole = ['admin', 'bursar', 'teacher'].includes(role) ? role : existing.role;
+    const { status, role, assigned_class, permissions, new_password } = req.body ?? {};
+    const nextRole: UserRole = ['admin', 'bursar', 'teacher'].includes(role) ? role : existing.role;
     const nextStatus = ['Active', 'Inactive'].includes(status) ? status : existing.status;
+    const nextAssignedClass =
+      assigned_class === undefined
+        ? existing.assigned_class
+        : typeof assigned_class === 'string'
+          ? assigned_class.trim() || null
+          : null;
+
+    const nextPermissions =
+      permissions !== undefined
+        ? normalizePermissions(permissions, nextRole)
+        : nextRole !== existing.role
+          ? getDefaultPermissionsForRole(nextRole)
+          : normalizePermissions(existing.permissions, nextRole);
 
     if (id === req.authUser!.id && nextStatus === 'Inactive') {
       res.status(400).json({ error: 'You cannot deactivate your own active session account.' });
@@ -379,18 +455,20 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'New password must be at least 6 characters.' });
         return;
       }
-      db.prepare('UPDATE users SET role = ?, status = ?, assigned_class = ?, password_hash = ? WHERE id = ?').run(
+      db.prepare('UPDATE users SET role = ?, status = ?, assigned_class = ?, permissions = ?, password_hash = ? WHERE id = ?').run(
         nextRole,
         nextStatus,
-        typeof assigned_class === 'string' ? assigned_class.trim() : null,
+        nextAssignedClass,
+        JSON.stringify(nextPermissions),
         hashPassword(new_password),
         id
       );
     } else {
-      db.prepare('UPDATE users SET role = ?, status = ?, assigned_class = ? WHERE id = ?').run(
+      db.prepare('UPDATE users SET role = ?, status = ?, assigned_class = ?, permissions = ? WHERE id = ?').run(
         nextRole,
         nextStatus,
-        typeof assigned_class === 'string' ? assigned_class.trim() : null,
+        nextAssignedClass,
+        JSON.stringify(nextPermissions),
         id
       );
     }
@@ -402,21 +480,30 @@ export function createApiRouter(): Router {
       action: 'UPDATE_USER',
       module: 'users',
       target_id: String(id),
-      details: `Updated account "${existing.username}" (Role: ${nextRole}, Status: ${nextStatus}${new_password ? ', Password reset' : ''}).`,
+      details: `Updated account "${existing.username}" (Role: ${nextRole}, Status: ${nextStatus}, Permissions: ${nextPermissions.length}${new_password ? ', Password reset' : ''}).`,
       ip_address: getClientIp(req),
     });
 
     const updated = db
-      .prepare('SELECT id, username, full_name, role, assigned_class, status, created_at FROM users WHERE id = ?')
-      .get(id);
-    res.json({ user: updated });
+      .prepare('SELECT id, username, full_name, role, assigned_class, permissions, status, created_at FROM users WHERE id = ?')
+      .get(id) as {
+      id: number;
+      username: string;
+      full_name: string;
+      role: UserRole;
+      assigned_class: string | null;
+      permissions: string | null;
+      status: 'Active' | 'Inactive';
+      created_at: string;
+    };
+    res.json({ user: formatUserRow(updated) });
   });
 
   // ---------------- DASHBOARD ----------------
 
   router.get('/dashboard', requireAuth, (req: AuthenticatedRequest, res) => {
-    const role = req.authUser!.role;
-    const isFinanceAuthorized = role === 'admin' || role === 'bursar';
+    const canSeeFinanceDashboard = hasPermission(req.authUser, 'dashboard_finance');
+    const canSeeClassFees = canSeeFinanceDashboard || hasPermission(req.authUser, 'finance');
 
     const activeStudents = (db.prepare("SELECT COUNT(*) AS count FROM students WHERE status = 'Active'").get() as { count: number }).count;
     const totalStaff = (db.prepare("SELECT COUNT(*) AS count FROM staff WHERE status = 'Active'").get() as { count: number }).count;
@@ -442,7 +529,7 @@ export function createApiRouter(): Router {
         .get() as { count: number }
     ).count;
 
-    const classEnrollment = db
+    const rawClassEnrollment = db
       .prepare(
         `SELECT TRIM(c.class_name || ' ' || c.stream) AS class_label,
                 COUNT(CASE WHEN s.status = 'Active' THEN 1 END) AS student_count,
@@ -452,7 +539,12 @@ export function createApiRouter(): Router {
          GROUP BY c.id
          ORDER BY c.id ASC`
       )
-      .all();
+      .all() as Array<{ class_label: string; student_count: number; termly_tuition_fee: number }>;
+
+    const classEnrollment = rawClassEnrollment.map((c) => ({
+      ...c,
+      termly_tuition_fee: canSeeClassFees ? c.termly_tuition_fee : 0,
+    }));
 
     const topP7Candidates = db
       .prepare(
@@ -475,7 +567,7 @@ export function createApiRouter(): Router {
     let recentPayments: unknown[] = [];
     let recentExpenses: unknown[] = [];
 
-    if (isFinanceAuthorized) {
+    if (canSeeFinanceDashboard) {
       totalFeesCollected = (db.prepare('SELECT COALESCE(SUM(amount_paid), 0) AS total FROM finance_payments').get() as { total: number }).total;
       totalExpenses = (db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses').get() as { total: number }).total;
       netBalance = totalFeesCollected - totalExpenses;
@@ -519,59 +611,65 @@ export function createApiRouter(): Router {
 
   // ---------------- STUDENTS ----------------
 
-  router.get('/students', requireAuth, (req: AuthenticatedRequest, res) => {
-    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-    const classId = req.query.class_id ? Number(req.query.class_id) : null;
-    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+  router.get(
+    '/students',
+    requireAuth,
+    requirePermission(['students', 'reports_students', 'finance', 'academics', 'report_cards', 'attendance_students', 'classes']),
+    (req: AuthenticatedRequest, res) => {
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+      const classId = req.query.class_id ? Number(req.query.class_id) : null;
+      const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
 
-    const conditions: string[] = [];
-    const params: Array<string | number> = [];
+      const conditions: string[] = [];
+      const params: Array<string | number> = [];
 
-    if (search) {
-      conditions.push('(s.full_name LIKE ? OR s.admission_number LIKE ? OR s.guardian_name LIKE ? OR s.guardian_phone LIKE ?)');
-      const term = `%${search}%`;
-      params.push(term, term, term, term);
-    }
-    if (classId && Number.isInteger(classId)) {
-      conditions.push('s.class_id = ?');
-      params.push(classId);
-    }
-    if (status === 'Active' || status === 'Inactive') {
-      conditions.push('s.status = ?');
-      params.push(status);
-    }
-
-    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const isFinanceAuthorized = req.authUser?.role === 'admin' || req.authUser?.role === 'bursar';
-
-    const rows = db
-      .prepare(
-        `SELECT s.*,
-                TRIM(c.class_name || ' ' || c.stream) AS class_label,
-                c.termly_tuition_fee AS termly_fee,
-                COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
-         FROM students s
-         JOIN classes c ON c.id = s.class_id
-         ${whereSql}
-         ORDER BY c.id DESC, s.full_name ASC`
-      )
-      .all(...params) as Array<Record<string, unknown>>;
-
-    const students = rows.map((r) => {
-      if (!isFinanceAuthorized) {
-        return { ...r, fee_balance: 0, total_paid: 0, termly_fee: 0 };
+      if (search) {
+        conditions.push('(s.full_name LIKE ? OR s.admission_number LIKE ? OR s.guardian_name LIKE ? OR s.guardian_phone LIKE ?)');
+        const term = `%${search}%`;
+        params.push(term, term, term, term);
       }
-      return r;
-    });
+      if (classId && Number.isInteger(classId)) {
+        conditions.push('s.class_id = ?');
+        params.push(classId);
+      }
+      if (status === 'Active' || status === 'Inactive') {
+        conditions.push('s.status = ?');
+        params.push(status);
+      }
 
-    res.json({ students });
-  });
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const isFinanceAuthorized =
+        hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
 
-  router.get('/students/next-id', requireAuth, (_req, res) => {
+      const rows = db
+        .prepare(
+          `SELECT s.*,
+                  TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  c.termly_tuition_fee AS termly_fee,
+                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+           FROM students s
+           JOIN classes c ON c.id = s.class_id
+           ${whereSql}
+           ORDER BY c.id DESC, s.full_name ASC`
+        )
+        .all(...params) as Array<Record<string, unknown>>;
+
+      const students = rows.map((r) => {
+        if (!isFinanceAuthorized) {
+          return { ...r, fee_balance: 0, total_paid: 0, termly_fee: 0 };
+        }
+        return r;
+      });
+
+      res.json({ students });
+    }
+  );
+
+  router.get('/students/next-id', requireAuth, requirePermission('students'), (_req, res) => {
     res.json({ admission_number: generateNextAdmissionNumber(db) });
   });
 
-  router.post('/students/upload', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/students/upload', requireAuth, requirePermission('students'), (req: AuthenticatedRequest, res) => {
     const { dataBase64 } = req.body ?? {};
     if (typeof dataBase64 !== 'string' || dataBase64.length === 0) {
       res.status(400).json({ error: 'Photo file data is required.' });
@@ -608,66 +706,72 @@ export function createApiRouter(): Router {
     res.status(201).json({ path: `/api/uploads/student_photos/${fileName}` });
   });
 
-  router.get('/students/:id', requireAuth, (req: AuthenticatedRequest, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) {
-      res.status(400).json({ error: 'Invalid student ID.' });
-      return;
+  router.get(
+    '/students/:id',
+    requireAuth,
+    requirePermission(['students', 'finance', 'academics', 'report_cards', 'reports_students']),
+    (req: AuthenticatedRequest, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) {
+        res.status(400).json({ error: 'Invalid student ID.' });
+        return;
+      }
+
+      const isFinanceAuthorized =
+        hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
+
+      const student = db
+        .prepare(
+          `SELECT s.*,
+                  TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  c.termly_tuition_fee AS termly_fee,
+                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+           FROM students s
+           JOIN classes c ON c.id = s.class_id
+           WHERE s.id = ?`
+        )
+        .get(id) as Record<string, unknown> | undefined;
+
+      if (!student) {
+        res.status(404).json({ error: 'Student not found.' });
+        return;
+      }
+
+      const marks = db
+        .prepare(
+          `SELECT am.*, s.full_name AS student_name, s.admission_number,
+                  TRIM(c.class_name || ' ' || c.stream) AS class_label
+           FROM academic_marks am
+           JOIN students s ON s.id = am.student_id
+           JOIN classes c ON c.id = s.class_id
+           WHERE am.student_id = ?
+           ORDER BY am.updated_at DESC`
+        )
+        .all(id);
+
+      const payments = isFinanceAuthorized
+        ? db
+            .prepare(
+              `SELECT fp.*, s.full_name AS student_name, s.admission_number,
+                      TRIM(c.class_name || ' ' || c.stream) AS class_label
+               FROM finance_payments fp
+               JOIN students s ON s.id = fp.student_id
+               JOIN classes c ON c.id = s.class_id
+               WHERE fp.student_id = ?
+               ORDER BY fp.payment_date DESC, fp.id DESC`
+            )
+            .all(id)
+        : [];
+
+      res.json({
+        student: isFinanceAuthorized ? student : { ...student, fee_balance: 0, total_paid: 0, termly_fee: 0 },
+        payments,
+        marks,
+      });
     }
+  );
 
-    const isFinanceAuthorized = req.authUser!.role === 'admin' || req.authUser!.role === 'bursar';
-
-    const student = db
-      .prepare(
-        `SELECT s.*,
-                TRIM(c.class_name || ' ' || c.stream) AS class_label,
-                c.termly_tuition_fee AS termly_fee,
-                COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
-         FROM students s
-         JOIN classes c ON c.id = s.class_id
-         WHERE s.id = ?`
-      )
-      .get(id) as Record<string, unknown> | undefined;
-
-    if (!student) {
-      res.status(404).json({ error: 'Student not found.' });
-      return;
-    }
-
-    const marks = db
-      .prepare(
-        `SELECT am.*, s.full_name AS student_name, s.admission_number,
-                TRIM(c.class_name || ' ' || c.stream) AS class_label
-         FROM academic_marks am
-         JOIN students s ON s.id = am.student_id
-         JOIN classes c ON c.id = s.class_id
-         WHERE am.student_id = ?
-         ORDER BY am.updated_at DESC`
-      )
-      .all(id);
-
-    const payments = isFinanceAuthorized
-      ? db
-          .prepare(
-            `SELECT fp.*, s.full_name AS student_name, s.admission_number,
-                    TRIM(c.class_name || ' ' || c.stream) AS class_label
-             FROM finance_payments fp
-             JOIN students s ON s.id = fp.student_id
-             JOIN classes c ON c.id = s.class_id
-             WHERE fp.student_id = ?
-             ORDER BY fp.payment_date DESC, fp.id DESC`
-          )
-          .all(id)
-      : [];
-
-    res.json({
-      student: isFinanceAuthorized ? student : { ...student, fee_balance: 0, total_paid: 0, termly_fee: 0 },
-      payments,
-      marks,
-    });
-  });
-
-  router.post('/students', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/students', requireAuth, requirePermission('students'), (req: AuthenticatedRequest, res) => {
     const {
       admission_number,
       full_name,
@@ -740,19 +844,23 @@ export function createApiRouter(): Router {
         ip_address: getClientIp(req),
       });
 
+      const isFinanceAuthorized =
+        hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
       const created = db
         .prepare(
           `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, c.termly_tuition_fee AS termly_fee, 0 AS total_paid
            FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?`
         )
-        .get(newId);
-      res.status(201).json({ student: created });
+        .get(newId) as Record<string, unknown>;
+      res.status(201).json({
+        student: isFinanceAuthorized ? created : { ...created, fee_balance: 0, total_paid: 0, termly_fee: 0 },
+      });
     } catch {
       res.status(409).json({ error: `Admission number "${finalAdmissionNumber}" is already assigned.` });
     }
   });
 
-  router.put('/students/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.put('/students/:id', requireAuth, requirePermission('students'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) {
       res.status(400).json({ error: 'Invalid student ID.' });
@@ -822,14 +930,18 @@ export function createApiRouter(): Router {
         ip_address: getClientIp(req),
       });
 
+      const isFinanceAuthorized =
+        hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
       const updated = db
         .prepare(
           `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, c.termly_tuition_fee AS termly_fee,
                   COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
            FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?`
         )
-        .get(id);
-      res.json({ student: updated });
+        .get(id) as Record<string, unknown>;
+      res.json({
+        student: isFinanceAuthorized ? updated : { ...updated, fee_balance: 0, total_paid: 0, termly_fee: 0 },
+      });
     } catch {
       res.status(409).json({ error: 'Failed to update student (duplicate admission number or invalid class).' });
     }
@@ -861,8 +973,9 @@ export function createApiRouter(): Router {
 
   // ---------------- CLASSES ----------------
 
-  router.get('/classes', requireAuth, (_req, res) => {
-    const classes = db
+  router.get('/classes', requireAuth, (req: AuthenticatedRequest, res) => {
+    const canSeeFees = hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
+    const rows = db
       .prepare(
         `SELECT c.id, c.class_name, c.stream,
                 TRIM(c.class_name || ' ' || c.stream) AS full_label,
@@ -876,7 +989,8 @@ export function createApiRouter(): Router {
          GROUP BY c.id
          ORDER BY c.id ASC`
       )
-      .all();
+      .all() as Array<Record<string, unknown>>;
+    const classes = rows.map((row) => (canSeeFees ? row : { ...row, termly_tuition_fee: 0 }));
     res.json({ classes });
   });
 
@@ -924,7 +1038,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/classes/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.put('/classes/:id', requireAuth, requirePermission(['classes', 'finance']), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM classes WHERE id = ?').get(id) as
       | { id: number; class_name: string; stream: string; class_teacher_id: number | null; termly_tuition_fee: number }
@@ -935,13 +1049,17 @@ export function createApiRouter(): Router {
     }
 
     const { class_name, stream, class_teacher_id, termly_tuition_fee } = req.body ?? {};
-    const fee = Math.max(0, Math.round(Number(termly_tuition_fee ?? existing.termly_tuition_fee)));
+    const canEditFee = hasPermission(req.authUser, 'finance');
+    const fee = canEditFee
+      ? Math.max(0, Math.round(Number(termly_tuition_fee ?? existing.termly_tuition_fee)))
+      : existing.termly_tuition_fee;
 
-    // Bursar can update tuition fee, Admin can update full class metadata
-    const nextName = req.authUser!.role === 'admin' && class_name ? String(class_name).trim() : existing.class_name;
-    const nextStream = req.authUser!.role === 'admin' && stream !== undefined ? String(stream).trim() : existing.stream;
+    // Users with 'classes' (or admin) can update class metadata; users with 'finance' can update tuition fee
+    const canEditMeta = req.authUser!.role === 'admin' || hasPermission(req.authUser, 'classes');
+    const nextName = canEditMeta && class_name ? String(class_name).trim() : existing.class_name;
+    const nextStream = canEditMeta && stream !== undefined ? String(stream).trim() : existing.stream;
     const nextTeacher =
-      req.authUser!.role === 'admin' && class_teacher_id !== undefined
+      canEditMeta && class_teacher_id !== undefined
         ? class_teacher_id
           ? Number(class_teacher_id)
           : null
@@ -1020,35 +1138,43 @@ export function createApiRouter(): Router {
 
   // ---------------- STAFF ----------------
 
-  router.get('/staff', requireAuth, (req: AuthenticatedRequest, res) => {
-    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-    const roleFilter = typeof req.query.role === 'string' ? req.query.role.trim() : '';
-    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+  router.get(
+    '/staff',
+    requireAuth,
+    requirePermission(['staff', 'classes', 'academics', 'staff_payments', 'attendance_teachers']),
+    (req: AuthenticatedRequest, res) => {
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+      const roleFilter = typeof req.query.role === 'string' ? req.query.role.trim() : '';
+      const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
 
-    const conditions: string[] = [];
-    const params: string[] = [];
+      const conditions: string[] = [];
+      const params: string[] = [];
 
-    if (search) {
-      conditions.push('(full_name LIKE ? OR staff_id LIKE ? OR assigned_class_subjects LIKE ? OR qualification LIKE ? OR email LIKE ?)');
-      const term = `%${search}%`;
-      params.push(term, term, term, term, term);
+      if (search) {
+        conditions.push('(full_name LIKE ? OR staff_id LIKE ? OR assigned_class_subjects LIKE ? OR qualification LIKE ? OR email LIKE ?)');
+        const term = `%${search}%`;
+        params.push(term, term, term, term, term);
+      }
+      if (roleFilter) {
+        conditions.push('role = ?');
+        params.push(roleFilter);
+      }
+      if (statusFilter === 'Active' || statusFilter === 'Inactive') {
+        conditions.push('status = ?');
+        params.push(statusFilter);
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const rows = db.prepare(`SELECT * FROM staff ${whereSql} ORDER BY id ASC`).all(...params) as Array<Record<string, unknown>>;
+
+      const showSalary =
+        hasPermission(req.authUser, 'staff_payments') ||
+        hasPermission(req.authUser, 'finance') ||
+        hasPermission(req.authUser, 'dashboard_finance');
+      const staff = rows.map((row) => (showSalary ? row : { ...row, monthly_salary: null }));
+      res.json({ staff });
     }
-    if (roleFilter) {
-      conditions.push('role = ?');
-      params.push(roleFilter);
-    }
-    if (statusFilter === 'Active' || statusFilter === 'Inactive') {
-      conditions.push('status = ?');
-      params.push(statusFilter);
-    }
-
-    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = db.prepare(`SELECT * FROM staff ${whereSql} ORDER BY id ASC`).all(...params) as Array<Record<string, unknown>>;
-
-    const hideSalary = req.authUser!.role === 'teacher';
-    const staff = rows.map((row) => (hideSalary ? { ...row, monthly_salary: null } : row));
-    res.json({ staff });
-  });
+  );
 
   router.post('/staff/upload', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
     const { kind, dataBase64 } = req.body ?? {};
@@ -1312,9 +1438,9 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  // ---------------- FINANCE PAYMENTS (ADMIN & BURSAR ONLY) ----------------
+  // ---------------- FINANCE PAYMENTS (PERMISSION-GATED) ----------------
 
-  router.get('/finance', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/finance', requireAuth, requirePermission('finance'), (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const classId = req.query.class_id ? Number(req.query.class_id) : null;
     const method = typeof req.query.method === 'string' ? req.query.method.trim() : '';
@@ -1363,7 +1489,7 @@ export function createApiRouter(): Router {
     res.json({ payments, summary });
   });
 
-  router.post('/finance', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/finance', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const { receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, notes } = req.body ?? {};
     const sid = Number(student_id);
     const amount = Math.round(Number(amount_paid) || 0);
@@ -1438,7 +1564,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/finance/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.put('/finance/:id', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM finance_payments WHERE id = ?').get(id) as
       | { id: number; student_id: number; receipt_number: string }
@@ -1510,7 +1636,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/finance/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.delete('/finance/:id', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT id, student_id, receipt_number, amount_paid FROM finance_payments WHERE id = ?').get(id) as
       | { id: number; student_id: number; receipt_number: string; amount_paid: number }
@@ -1542,9 +1668,9 @@ export function createApiRouter(): Router {
     }
   });
 
-  // ---------------- EXPENSES (ADMIN & BURSAR ONLY) ----------------
+  // ---------------- EXPENSES (PERMISSION-GATED) ----------------
 
-  router.get('/expenses', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/expenses', requireAuth, requirePermission('expenses'), (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
 
@@ -1566,7 +1692,7 @@ export function createApiRouter(): Router {
     res.json({ expenses });
   });
 
-  router.post('/expenses', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/expenses', requireAuth, requirePermission('expenses'), (req: AuthenticatedRequest, res) => {
     const { expense_code, title, category, amount, expense_date, approved_by, notes } = req.body ?? {};
     const validCategories = ['Salaries', 'Utilities', 'Food & Kitchen', 'Stationery', 'Maintenance', 'Other'];
     const amt = Math.round(Number(amount) || 0);
@@ -1611,7 +1737,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/expenses/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.put('/expenses/:id', requireAuth, requirePermission('expenses'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id);
     if (!existing) {
@@ -1661,7 +1787,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/expenses/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.delete('/expenses/:id', requireAuth, requirePermission('expenses'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT id, expense_code, title, amount FROM expenses WHERE id = ?').get(id) as
       | { id: number; expense_code: string; title: string; amount: number }
@@ -1687,7 +1813,7 @@ export function createApiRouter(): Router {
 
   // ---------------- ACADEMICS & P7 UNEB PLE MARK LISTS ----------------
 
-  router.get('/academics', requireAuth, (req, res) => {
+  router.get('/academics', requireAuth, requirePermission(['academics', 'report_cards']), (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const classId = req.query.class_id ? Number(req.query.class_id) : null;
     const p7Only = req.query.p7_only === 'true';
@@ -1729,7 +1855,7 @@ export function createApiRouter(): Router {
     res.json({ marks });
   });
 
-  router.post('/academics', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.post('/academics', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
     const { student_id, term_year, exam_name, english_score, math_score, science_score, sst_score } = req.body ?? {};
     const sid = Number(student_id);
     const eng = Number(english_score);
@@ -1823,7 +1949,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ mark: saved });
   });
 
-  router.put('/academics/:id', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res, next) => {
+  router.put('/academics/:id', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res, next) => {
     if (!/^\d+$/.test(String(req.params.id))) {
       next();
       return;
@@ -1905,7 +2031,7 @@ export function createApiRouter(): Router {
     res.json({ mark: updated });
   });
 
-  router.delete('/academics/:id', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res, next) => {
+  router.delete('/academics/:id', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res, next) => {
     if (!/^\d+$/.test(String(req.params.id))) {
       next();
       return;
@@ -1939,7 +2065,7 @@ export function createApiRouter(): Router {
 
   // ---------------- REPORTS ----------------
 
-  router.get('/reports/fee-defaulters', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/reports/fee-defaulters', requireAuth, requirePermission('reports_finance'), (req, res) => {
     const classId = req.query.class_id ? Number(req.query.class_id) : null;
     const statusFilter = typeof req.query.balance_status === 'string' ? req.query.balance_status : 'all';
 
@@ -1973,7 +2099,7 @@ export function createApiRouter(): Router {
     res.json({ rows });
   });
 
-  router.get('/reports/financial-statement', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+  router.get('/reports/financial-statement', requireAuth, requirePermission('reports_finance'), (_req, res) => {
     const incomeByMethod = db
       .prepare(
         `SELECT payment_method, COUNT(*) AS tx_count, COALESCE(SUM(amount_paid), 0) AS total
@@ -2019,7 +2145,7 @@ export function createApiRouter(): Router {
     });
   });
 
-  router.get('/reports/academic-broadsheet', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+  router.get('/reports/academic-broadsheet', requireAuth, requirePermission(['academics', 'report_cards']), (req, res) => {
     const classId = req.query.class_id ? Number(req.query.class_id) : null;
     const p7Only = req.query.p7_only === 'true';
 
@@ -2058,9 +2184,9 @@ export function createApiRouter(): Router {
     res.json({ rows, division_summary: divisionSummary });
   });
 
-  // ---------------- ACTIVITY & AUDIT LOGS (ADMIN ONLY) ----------------
+  // ---------------- ACTIVITY & AUDIT LOGS ----------------
 
-  router.get('/logs', requireAuth, requireRole(['admin']), (req, res) => {
+  router.get('/logs', requireAuth, requirePermission('users'), (req, res) => {
     const moduleFilter = typeof req.query.module === 'string' ? req.query.module.trim() : '';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
@@ -2087,12 +2213,12 @@ export function createApiRouter(): Router {
 
   // ---------------- FINANCE SETUP (ACADEMIC YEARS, TERMS, CATEGORIES, STRUCTURES, ASSIGN) ----------------
 
-  router.get('/finance/academic-years', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+  router.get('/finance/academic-years', requireAuth, requirePermission('finance'), (_req, res) => {
     const academicYears = db.prepare('SELECT * FROM academic_years ORDER BY year_name DESC').all();
     res.json({ academicYears });
   });
 
-  router.post('/finance/academic-years', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/finance/academic-years', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const { year_name, status } = req.body ?? {};
     const clean = typeof year_name === 'string' ? year_name.trim() : '';
     if (!clean) {
@@ -2122,7 +2248,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/finance/academic-years/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.put('/finance/academic-years/:id', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const { year_name, status } = req.body ?? {};
     const existing = db.prepare('SELECT * FROM academic_years WHERE id = ?').get(id) as
@@ -2157,7 +2283,7 @@ export function createApiRouter(): Router {
     res.json({ terms });
   });
 
-  router.post('/finance/terms', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/finance/terms', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const { term_name, academic_year, start_date, end_date, status } = req.body ?? {};
     const cleanTerm = typeof term_name === 'string' ? term_name.trim() : '';
     const cleanYear = typeof academic_year === 'string' ? academic_year.trim() : '';
@@ -2190,7 +2316,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/finance/terms/:id', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.put('/finance/terms/:id', requireAuth, requirePermission('finance'), (req, res) => {
     const id = Number(req.params.id);
     const { term_name, academic_year, start_date, end_date, status } = req.body ?? {};
     const existing = db.prepare('SELECT * FROM school_terms WHERE id = ?').get(id) as
@@ -2224,12 +2350,12 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.get('/finance/fee-categories', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+  router.get('/finance/fee-categories', requireAuth, requirePermission('finance'), (_req, res) => {
     const categories = db.prepare('SELECT * FROM fee_categories ORDER BY id ASC').all();
     res.json({ categories });
   });
 
-  router.post('/finance/fee-categories', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/finance/fee-categories', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const { name, description, default_amount, status } = req.body ?? {};
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const amount = Math.max(0, Math.round(Number(default_amount) || 0));
@@ -2258,7 +2384,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/finance/fee-categories/:id', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.put('/finance/fee-categories/:id', requireAuth, requirePermission('finance'), (req, res) => {
     const id = Number(req.params.id);
     const { name, description, default_amount, status } = req.body ?? {};
     const cleanName = typeof name === 'string' ? name.trim() : '';
@@ -2285,7 +2411,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.get('/finance/fee-structures', requireAuth, requireRole(['admin', 'bursar']), (_req, res) => {
+  router.get('/finance/fee-structures', requireAuth, requirePermission('finance'), (_req, res) => {
     const structures = db
       .prepare(
         `SELECT fs.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, fc.name AS category_name
@@ -2298,7 +2424,7 @@ export function createApiRouter(): Router {
     res.json({ structures });
   });
 
-  router.post('/finance/fee-structures', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/finance/fee-structures', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const { class_id, fee_category_id, term_year, amount } = req.body ?? {};
     const cid = Number(class_id);
     const fcid = Number(fee_category_id);
@@ -2357,7 +2483,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.post('/finance/assign-fees', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/finance/assign-fees', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const { class_id, termly_tuition_fee, student_ids } = req.body ?? {};
     const cid = Number(class_id);
     const fee = Math.max(0, Math.round(Number(termly_tuition_fee) || 0));
@@ -2406,7 +2532,7 @@ export function createApiRouter(): Router {
 
   // ---------------- EXTENDED FINANCE & EXPENSE REPORTS ----------------
 
-  router.get('/reports/finance-collection', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/reports/finance-collection', requireAuth, requirePermission('reports_finance'), (req, res) => {
     const mode = typeof req.query.mode === 'string' ? req.query.mode : 'daily';
     const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
     const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 2 2026';
@@ -2453,7 +2579,7 @@ export function createApiRouter(): Router {
     res.json({ rows, total_collected: totalCollected });
   });
 
-  router.get('/reports/expenses-summary', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/reports/expenses-summary', requireAuth, requirePermission('expenses'), (req, res) => {
     const mode = typeof req.query.mode === 'string' ? req.query.mode : 'daily';
     const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
     const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 2 2026';
@@ -2490,12 +2616,12 @@ export function createApiRouter(): Router {
 
   // ---------------- SUBJECTS, ASSIGNMENTS & STUDENT PROMOTION ----------------
 
-  router.get('/academics/subjects', requireAuth, (_req, res) => {
+  router.get('/academics/subjects', requireAuth, requirePermission(['academics', 'report_cards']), (_req, res) => {
     const subjects = db.prepare('SELECT * FROM subjects ORDER BY is_ple_core DESC, name ASC').all();
     res.json({ subjects });
   });
 
-  router.post('/academics/subjects', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.post('/academics/subjects', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
     const { code, name, is_ple_core, status } = req.body ?? {};
     const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
     const cleanName = typeof name === 'string' ? name.trim() : '';
@@ -2524,7 +2650,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/academics/subjects/:id', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+  router.put('/academics/subjects/:id', requireAuth, requirePermission('academics'), (req, res) => {
     const id = Number(req.params.id);
     const { code, name, is_ple_core, status } = req.body ?? {};
     const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
@@ -2552,7 +2678,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.get('/academics/subject-assignments', requireAuth, (_req, res) => {
+  router.get('/academics/subject-assignments', requireAuth, requirePermission(['academics', 'report_cards']), (_req, res) => {
     const assignments = db
       .prepare(
         `SELECT sa.id, sa.subject_id, sub.code AS subject_code, sub.name AS subject_name,
@@ -2568,7 +2694,7 @@ export function createApiRouter(): Router {
     res.json({ assignments });
   });
 
-  router.post('/academics/subject-assignments', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.post('/academics/subject-assignments', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
     const { subject_id, class_id, staff_id } = req.body ?? {};
     const subId = Number(subject_id);
     const clsId = Number(class_id);
@@ -2609,12 +2735,12 @@ export function createApiRouter(): Router {
     res.status(201).json({ assignment: saved });
   });
 
-  router.delete('/academics/subject-assignments/:id', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+  router.delete('/academics/subject-assignments/:id', requireAuth, requirePermission('academics'), (req, res) => {
     db.prepare('DELETE FROM subject_assignments WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   });
 
-  router.post('/academics/promote', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.post('/academics/promote', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
     const { student_ids, target_class_id } = req.body ?? {};
     const targetId = Number(target_class_id);
     if (!Array.isArray(student_ids) || student_ids.length === 0 || !Number.isInteger(targetId)) {
@@ -2659,7 +2785,11 @@ export function createApiRouter(): Router {
 
   // ---------------- END-OF-TERM REPORT CARDS (MID 40% + EOT 60%) ----------------
 
-  const buildReportCardResponse = (studentId: number, termYear: string, role: UserRole): StudentReportCardResponse | null => {
+  const buildReportCardResponse = (
+    studentId: number,
+    termYear: string,
+    user: AuthUser
+  ): StudentReportCardResponse | null => {
     const studentRow = db
       .prepare(
         `SELECT s.id, s.admission_number, s.full_name, s.gender, s.date_of_birth,
@@ -2681,6 +2811,7 @@ export function createApiRouter(): Router {
 
     if (!studentRow) return null;
 
+    const showFees = hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
     const student: Student = {
       id: studentRow.id,
       admission_number: studentRow.admission_number,
@@ -2693,9 +2824,9 @@ export function createApiRouter(): Router {
       guardian_phone: studentRow.guardian_phone,
       admission_date: studentRow.admission_date,
       passport_photo: studentRow.passport_photo,
-      fee_balance: role === 'teacher' ? 0 : studentRow.fee_balance,
-      total_paid: role === 'teacher' ? 0 : studentRow.total_paid,
-      termly_fee: role === 'teacher' ? 0 : studentRow.termly_fee,
+      fee_balance: showFees ? studentRow.fee_balance : 0,
+      total_paid: showFees ? studentRow.total_paid : 0,
+      termly_fee: showFees ? studentRow.termly_fee : 0,
       status: studentRow.status,
     };
 
@@ -2831,7 +2962,7 @@ export function createApiRouter(): Router {
     };
   };
 
-  router.get('/academics/report-card', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/academics/report-card', requireAuth, requirePermission(['report_cards', 'academics']), (req: AuthenticatedRequest, res) => {
     const studentId = Number(req.query.student_id);
     const termYear = typeof req.query.term_year === 'string' && req.query.term_year.trim()
       ? req.query.term_year.trim()
@@ -2842,7 +2973,7 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const payload = buildReportCardResponse(studentId, termYear, req.authUser!.role);
+    const payload = buildReportCardResponse(studentId, termYear, req.authUser!);
     if (!payload) {
       res.status(404).json({ error: 'Student not found.' });
       return;
@@ -2851,7 +2982,7 @@ export function createApiRouter(): Router {
     res.json(payload);
   });
 
-  router.put('/academics/report-card', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.put('/academics/report-card', requireAuth, requirePermission('report_cards'), (req: AuthenticatedRequest, res) => {
     const {
       student_id,
       term_year,
@@ -2966,7 +3097,7 @@ export function createApiRouter(): Router {
 
       db.exec('COMMIT');
 
-      const updated = buildReportCardResponse(studentId, cleanTerm, req.authUser!.role);
+      const updated = buildReportCardResponse(studentId, cleanTerm, req.authUser!);
       res.json(updated);
     } catch {
       db.exec('ROLLBACK');
@@ -2990,7 +3121,7 @@ export function createApiRouter(): Router {
     return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
   };
 
-  router.get('/staff-payments', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/staff-payments', requireAuth, requirePermission('staff_payments'), (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
     const staffId = req.query.staff_id ? Number(req.query.staff_id) : 0;
@@ -3038,7 +3169,7 @@ export function createApiRouter(): Router {
     });
   });
 
-  router.get('/staff-payments/demand-report', requireAuth, requireRole(['admin', 'bursar']), (req, res) => {
+  router.get('/staff-payments/demand-report', requireAuth, requirePermission('staff_payments'), (req, res) => {
     const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const roleFilter = typeof req.query.role === 'string' ? req.query.role.trim() : '';
@@ -3146,7 +3277,7 @@ export function createApiRouter(): Router {
     });
   });
 
-  router.post('/staff-payments', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.post('/staff-payments', requireAuth, requirePermission('staff_payments'), (req: AuthenticatedRequest, res) => {
     const {
       voucher_number,
       staff_id,
@@ -3244,7 +3375,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/staff-payments/:id', requireAuth, requireRole(['admin', 'bursar']), (req: AuthenticatedRequest, res) => {
+  router.put('/staff-payments/:id', requireAuth, requirePermission('staff_payments'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Invalid payment ID.' });
@@ -3336,7 +3467,7 @@ export function createApiRouter(): Router {
 
   // ---------------- ATTENDANCE MODULE (TEACHERS AUTO TIME & STUDENTS CLASS ROLL CALL) ----------------
 
-  router.get('/attendance/teachers', requireAuth, (req, res) => {
+  router.get('/attendance/teachers', requireAuth, requirePermission('attendance_teachers'), (req, res) => {
     const serverNow = getKampalaDateAndTime();
     const targetDate =
       typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date.trim())
@@ -3404,7 +3535,7 @@ export function createApiRouter(): Router {
   router.post(
     '/attendance/teachers/arrival',
     requireAuth,
-    requireRole(['admin', 'teacher', 'bursar']),
+    requirePermission('attendance_teachers'),
     (req: AuthenticatedRequest, res) => {
       const staffId = Number(req.body?.staff_id);
       if (!Number.isInteger(staffId) || staffId <= 0) {
@@ -3468,7 +3599,7 @@ export function createApiRouter(): Router {
   router.post(
     '/attendance/teachers/departure',
     requireAuth,
-    requireRole(['admin', 'teacher', 'bursar']),
+    requirePermission('attendance_teachers'),
     (req: AuthenticatedRequest, res) => {
       const staffId = Number(req.body?.staff_id);
       if (!Number.isInteger(staffId) || staffId <= 0) {
@@ -3569,7 +3700,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.get('/attendance/students', requireAuth, requireRole(['admin', 'teacher']), (req, res) => {
+  router.get('/attendance/students', requireAuth, requirePermission('attendance_students'), (req, res) => {
     const classId = Number(req.query.class_id);
     const serverNow = getKampalaDateAndTime();
     const targetDate =
@@ -3665,7 +3796,7 @@ export function createApiRouter(): Router {
     });
   });
 
-  router.post('/attendance/students', requireAuth, requireRole(['admin', 'teacher']), (req: AuthenticatedRequest, res) => {
+  router.post('/attendance/students', requireAuth, requirePermission('attendance_students'), (req: AuthenticatedRequest, res) => {
     const classId = Number(req.body?.class_id);
     const records = req.body?.records;
     const serverNow = getKampalaDateAndTime();

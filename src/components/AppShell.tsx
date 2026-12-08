@@ -19,7 +19,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import type { AuthUser, UserRole } from '../shared/types.ts';
+import { hasPermission, type AuthUser, type PermissionKey } from '../shared/types.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -81,7 +81,8 @@ export type ModuleId = SidebarPageId;
 interface SubItem {
   id: SidebarPageId;
   label: string;
-  roles?: UserRole[];
+  permission?: PermissionKey | PermissionKey[];
+  adminOnly?: boolean;
   sectionHeader?: string;
 }
 
@@ -89,7 +90,7 @@ interface SidebarSection {
   key: string;
   label: string;
   icon: React.FC<{ className?: string }>;
-  roles: UserRole[];
+  permission?: PermissionKey | PermissionKey[];
   items: SubItem[];
 }
 
@@ -98,38 +99,38 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     key: 'staff',
     label: 'Staff',
     icon: Users,
-    roles: ['admin', 'bursar', 'teacher'],
+    permission: 'staff',
     items: [
-      { id: 'staff-add', label: 'Add Staff', roles: ['admin'] },
-      { id: 'staff-manage', label: 'Manage Staff' },
+      { id: 'staff-add', label: 'Add Staff', adminOnly: true },
+      { id: 'staff-manage', label: 'Manage Staff', permission: 'staff' },
     ],
   },
   {
     key: 'classes',
     label: 'Classes',
     icon: School,
-    roles: ['admin', 'bursar', 'teacher'],
+    permission: 'classes',
     items: [
-      { id: 'classes-add', label: 'Add Class', roles: ['admin'] },
-      { id: 'classes-manage', label: 'Manage Classes' },
-      { id: 'classes-list', label: 'Class List' },
+      { id: 'classes-add', label: 'Add Class', adminOnly: true },
+      { id: 'classes-manage', label: 'Manage Classes', permission: 'classes' },
+      { id: 'classes-list', label: 'Class List', permission: 'classes' },
     ],
   },
   {
     key: 'students',
     label: 'Students',
     icon: GraduationCap,
-    roles: ['admin', 'bursar', 'teacher'],
+    permission: 'students',
     items: [
-      { id: 'students-add', label: 'Add Student', roles: ['admin', 'bursar'] },
-      { id: 'students-manage', label: 'Manage Students' },
+      { id: 'students-add', label: 'Add Student', permission: 'students' },
+      { id: 'students-manage', label: 'Manage Students', permission: 'students' },
     ],
   },
   {
     key: 'finance',
     label: 'Finance',
     icon: Banknote,
-    roles: ['admin', 'bursar'],
+    permission: 'finance',
     items: [
       { id: 'finance-academic-year', label: 'Academic Year' },
       { id: 'finance-categories', label: 'Fee Categories' },
@@ -145,7 +146,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     key: 'expenses',
     label: 'Expenses',
     icon: Receipt,
-    roles: ['admin', 'bursar'],
+    permission: 'expenses',
     items: [
       { id: 'expenses-add', label: 'Add Expense' },
       { id: 'expenses-manage', label: 'Manage Expenses' },
@@ -158,53 +159,50 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     key: 'reports',
     label: 'Reports',
     icon: FileSpreadsheet,
-    roles: ['admin', 'bursar', 'teacher'],
     items: [
-      { id: 'reports-daily', label: 'Daily Collection', roles: ['admin', 'bursar'], sectionHeader: 'FINANCE REPORTS' },
-      { id: 'reports-term', label: 'Term Report', roles: ['admin', 'bursar'] },
-      { id: 'reports-annual', label: 'Annual Report', roles: ['admin', 'bursar'] },
-      { id: 'reports-student-statement', label: 'Student Statement', roles: ['admin', 'bursar'] },
-      { id: 'reports-profit-loss', label: 'Profit & Loss', roles: ['admin', 'bursar'] },
-      { id: 'reports-outstanding', label: 'Outstanding Students', roles: ['admin', 'bursar'] },
-      { id: 'reports-student-list', label: 'Student List', sectionHeader: 'STUDENT REPORTS' },
-      { id: 'reports-report-cards', label: 'End of Term Report Cards' },
+      { id: 'reports-daily', label: 'Daily Collection', permission: 'reports_finance', sectionHeader: 'FINANCE REPORTS' },
+      { id: 'reports-term', label: 'Term Report', permission: 'reports_finance' },
+      { id: 'reports-annual', label: 'Annual Report', permission: 'reports_finance' },
+      { id: 'reports-student-statement', label: 'Student Statement', permission: 'reports_finance' },
+      { id: 'reports-profit-loss', label: 'Profit & Loss', permission: 'reports_finance' },
+      { id: 'reports-outstanding', label: 'Outstanding Students', permission: 'reports_finance' },
+      { id: 'reports-student-list', label: 'Student List', permission: 'reports_students', sectionHeader: 'STUDENT REPORTS' },
+      { id: 'reports-report-cards', label: 'End of Term Report Cards', permission: 'report_cards' },
     ],
   },
   {
     key: 'academics',
     label: 'Academics',
     icon: BookOpen,
-    roles: ['admin', 'teacher'],
     items: [
-      { id: 'academics-add-subject', label: 'Add Subject', sectionHeader: 'SETUP & MARKS' },
-      { id: 'academics-assign-subject', label: 'Assign Subject' },
-      { id: 'academics-manage-subjects', label: 'Manage Subjects' },
-      { id: 'academics-enter-marks', label: 'Enter Marks' },
-      { id: 'academics-view-marks', label: 'View Marks' },
-      { id: 'academics-results-marks', label: 'Results Marks' },
-      { id: 'academics-report-cards', label: 'Report Cards (40/60)' },
-      { id: 'academics-p7-marklist', label: 'Class Mark List P7' },
-      { id: 'academics-others-marklist', label: 'Class Mark List Others' },
-      { id: 'academics-manage-marks', label: 'Manage Marks' },
-      { id: 'academics-promote', label: 'Promote Students' },
-      { id: 'academics-export-marks', label: 'Export Marks' },
+      { id: 'academics-add-subject', label: 'Add Subject', permission: 'academics', sectionHeader: 'SETUP & MARKS' },
+      { id: 'academics-assign-subject', label: 'Assign Subject', permission: 'academics' },
+      { id: 'academics-manage-subjects', label: 'Manage Subjects', permission: 'academics' },
+      { id: 'academics-enter-marks', label: 'Enter Marks', permission: 'academics' },
+      { id: 'academics-view-marks', label: 'View Marks', permission: 'academics' },
+      { id: 'academics-results-marks', label: 'Results Marks', permission: 'academics' },
+      { id: 'academics-report-cards', label: 'Report Cards (40/60)', permission: 'report_cards' },
+      { id: 'academics-p7-marklist', label: 'Class Mark List P7', permission: 'academics' },
+      { id: 'academics-others-marklist', label: 'Class Mark List Others', permission: 'academics' },
+      { id: 'academics-manage-marks', label: 'Manage Marks', permission: 'academics' },
+      { id: 'academics-promote', label: 'Promote Students', permission: 'academics' },
+      { id: 'academics-export-marks', label: 'Export Marks', permission: 'academics' },
     ],
   },
   {
     key: 'attendance',
     label: 'Attendance',
     icon: CalendarCheck2,
-    roles: ['admin', 'bursar', 'teacher'],
     items: [
-      { id: 'attendance-teachers', label: 'Teachers Attendance' },
-      { id: 'attendance-students', label: 'Students Attendance', roles: ['admin', 'teacher'] },
+      { id: 'attendance-teachers', label: 'Teachers Attendance', permission: 'attendance_teachers' },
+      { id: 'attendance-students', label: 'Students Attendance', permission: 'attendance_students' },
     ],
   },
   {
     key: 'payment',
     label: 'Payment',
     icon: Wallet,
-    roles: ['admin', 'bursar'],
+    permission: 'staff_payments',
     items: [
       { id: 'payment-add', label: 'Add Payment' },
       { id: 'payment-manage', label: 'Manage Payments' },
@@ -216,7 +214,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     key: 'users',
     label: 'Users',
     icon: Shield,
-    roles: ['admin'],
+    permission: 'users',
     items: [
       { id: 'users-add', label: 'Add User' },
       { id: 'users-manage', label: 'Manage Users' },
@@ -274,10 +272,21 @@ export const AppShell: React.FC<AppShellProps> = ({
     users: true,
   });
 
-  const visibleSections = SIDEBAR_SECTIONS.filter((s) => s.roles.includes(user.role)).map((s) => ({
-    ...s,
-    items: s.items.filter((i) => !i.roles || i.roles.includes(user.role)),
-  }));
+  const checkPermission = (perm?: PermissionKey | PermissionKey[]) => {
+    if (!perm) return true;
+    const keys = Array.isArray(perm) ? perm : [perm];
+    return keys.some((k) => hasPermission(user, k));
+  };
+
+  const visibleSections = SIDEBAR_SECTIONS.filter((s) => checkPermission(s.permission))
+    .map((s) => ({
+      ...s,
+      items: s.items.filter((i) => {
+        if (i.adminOnly && user.role !== 'admin') return false;
+        return checkPermission(i.permission);
+      }),
+    }))
+    .filter((s) => s.items.length > 0);
 
   const currentTitle = getPageTitle(activeModule);
   const activeSectionKey = getSectionKeyForPage(activeModule);
@@ -312,20 +321,22 @@ export const AppShell: React.FC<AppShellProps> = ({
         {!isCollapsed && <span>MAIN MENU</span>}
       </button>
 
-      {/* System Guide & Full PDF Manual */}
-      <button
-        type="button"
-        onClick={() => handleNavClick('system-guide')}
-        title={isCollapsed ? 'System Guide & PDF' : undefined}
-        className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-bold tracking-wide transition-colors cursor-pointer ${
-          activeModule === 'system-guide'
-            ? 'bg-[#16803C] text-white'
-            : 'text-white/90 hover:bg-white/15 hover:text-white'
-        }`}
-      >
-        <BookOpenCheck className="w-4 h-4 shrink-0" />
-        {!isCollapsed && <span>System Guide &amp; PDF</span>}
-      </button>
+      {/* System Guide & Full PDF Manual (Sidebar Only) */}
+      {hasPermission(user, 'system_guide') && (
+        <button
+          type="button"
+          onClick={() => handleNavClick('system-guide')}
+          title={isCollapsed ? 'System Guide & PDF' : undefined}
+          className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-bold tracking-wide transition-colors cursor-pointer ${
+            activeModule === 'system-guide'
+              ? 'bg-[#16803C] text-white'
+              : 'text-white/90 hover:bg-white/15 hover:text-white'
+          }`}
+        >
+          <BookOpenCheck className="w-4 h-4 shrink-0" />
+          {!isCollapsed && <span>System Guide &amp; PDF</span>}
+        </button>
+      )}
 
       {/* Grouped Accordion Sections */}
       {visibleSections.map((section) => {
@@ -537,7 +548,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 p-4 pb-16 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
           {children}
         </main>
 

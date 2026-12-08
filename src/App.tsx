@@ -17,7 +17,7 @@ import { StaffView } from './components/StaffView.tsx';
 import { StudentsView } from './components/StudentsView.tsx';
 import { SystemGuideView } from './components/SystemGuideView.tsx';
 import { apiFetch, setAuthToken } from './lib/api.ts';
-import type { AuthUser } from './shared/types.ts';
+import { hasPermission, type AuthUser } from './shared/types.ts';
 
 interface AuthStatus {
   initialized: boolean;
@@ -117,25 +117,46 @@ export default function App() {
     );
   }
 
-  const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
-  const isAcademicAuthorized = user.role === 'admin' || user.role === 'teacher';
   const isAdmin = user.role === 'admin';
-
-  const isFinanceModule =
-    activeModule.startsWith('finance-') || activeModule.startsWith('expenses-') || activeModule.startsWith('payment-');
-  const isFinanceReport =
-    activeModule.startsWith('reports-') &&
-    activeModule !== 'reports-student-list' &&
-    activeModule !== 'reports-report-cards';
-  const isAcademicModule = activeModule.startsWith('academics-') || activeModule === 'attendance-students';
-  const isUsersModule = activeModule.startsWith('users-');
+  const canFinance = hasPermission(user, 'finance');
+  const canExpenses = hasPermission(user, 'expenses');
+  const canStaffPayments = hasPermission(user, 'staff_payments');
+  const canAcademics = hasPermission(user, 'academics');
+  const canReportCards = hasPermission(user, 'report_cards');
+  const canReportsFinance = hasPermission(user, 'reports_finance');
+  const canReportsStudents = hasPermission(user, 'reports_students');
+  const canUsers = hasPermission(user, 'users');
+  const canSystemGuide = hasPermission(user, 'system_guide');
 
   let safeModule: SidebarPageId = activeModule;
-  if ((isFinanceModule || isFinanceReport) && !isFinanceAuthorized) safeModule = 'dashboard';
-  if (isAcademicModule && !isAcademicAuthorized) safeModule = 'dashboard';
-  if (isUsersModule && !isAdmin) safeModule = 'dashboard';
-  if ((activeModule === 'staff-add' || activeModule === 'classes-add') && !isAdmin) safeModule = 'dashboard';
-  if (activeModule === 'students-add' && !isFinanceAuthorized) safeModule = 'dashboard';
+  if (activeModule === 'staff-add' && !isAdmin) safeModule = 'dashboard';
+  else if (activeModule === 'staff-manage' && !hasPermission(user, 'staff')) safeModule = 'dashboard';
+  else if (activeModule === 'classes-add' && !isAdmin) safeModule = 'dashboard';
+  else if ((activeModule === 'classes-manage' || activeModule === 'classes-list') && !hasPermission(user, 'classes'))
+    safeModule = 'dashboard';
+  else if ((activeModule === 'students-add' || activeModule === 'students-manage') && !hasPermission(user, 'students'))
+    safeModule = 'dashboard';
+  else if (activeModule.startsWith('finance-') && !canFinance) safeModule = 'dashboard';
+  else if (activeModule.startsWith('expenses-') && !canExpenses) safeModule = 'dashboard';
+  else if (activeModule.startsWith('payment-') && !canStaffPayments) safeModule = 'dashboard';
+  else if (activeModule === 'reports-student-list' && !canReportsStudents) safeModule = 'dashboard';
+  else if ((activeModule === 'reports-report-cards' || activeModule === 'academics-report-cards') && !canReportCards)
+    safeModule = 'dashboard';
+  else if (
+    activeModule.startsWith('reports-') &&
+    activeModule !== 'reports-student-list' &&
+    activeModule !== 'reports-report-cards' &&
+    !canReportsFinance
+  )
+    safeModule = 'dashboard';
+  else if (activeModule.startsWith('academics-') && activeModule !== 'academics-report-cards' && !canAcademics)
+    safeModule = 'dashboard';
+  else if (activeModule === 'attendance-teachers' && !hasPermission(user, 'attendance_teachers'))
+    safeModule = 'dashboard';
+  else if (activeModule === 'attendance-students' && !hasPermission(user, 'attendance_students'))
+    safeModule = 'dashboard';
+  else if (activeModule.startsWith('users-') && !canUsers) safeModule = 'dashboard';
+  else if (activeModule === 'system-guide' && !canSystemGuide) safeModule = 'dashboard';
 
   const staffPaymentModeMap: Record<string, StaffPaymentMode> = {
     'payment-add': 'add',
@@ -216,7 +237,7 @@ export default function App() {
         />
       )}
 
-      {safeModule in financeSetupTabs && isFinanceAuthorized && (
+      {safeModule in financeSetupTabs && canFinance && (
         <FinanceSetupView
           user={user}
           activeTab={financeSetupTabs[safeModule]}
@@ -225,7 +246,7 @@ export default function App() {
       )}
 
       {(safeModule === 'finance-collect' || safeModule === 'finance-payments' || safeModule === 'finance-debtors') &&
-        isFinanceAuthorized && (
+        canFinance && (
           <FinanceView
             initialTab={safeModule === 'finance-debtors' ? 'balances' : 'payments'}
             openCreateOnMount={quickAction === 'payment'}
@@ -238,7 +259,7 @@ export default function App() {
         safeModule === 'expenses-daily' ||
         safeModule === 'expenses-term' ||
         safeModule === 'expenses-annual') &&
-        isFinanceAuthorized && (
+        canExpenses && (
           <ExpensesView
             user={user}
             initialMode={
@@ -259,7 +280,7 @@ export default function App() {
         <ReportsView user={user} initialReport={reportMap[safeModule]} />
       )}
 
-      {safeModule in academicsModeMap && isAcademicAuthorized && (
+      {safeModule in academicsModeMap && canAcademics && (
         <AcademicsView
           initialMode={academicsModeMap[safeModule]}
           openCreateOnMount={quickAction === 'marks'}
@@ -267,7 +288,7 @@ export default function App() {
         />
       )}
 
-      {(safeModule === 'academics-report-cards' || safeModule === 'reports-report-cards') && (
+      {(safeModule === 'academics-report-cards' || safeModule === 'reports-report-cards') && canReportCards && (
         <ReportCardsView user={user} />
       )}
 
@@ -278,7 +299,7 @@ export default function App() {
         />
       )}
 
-      {safeModule in staffPaymentModeMap && isFinanceAuthorized && (
+      {safeModule in staffPaymentModeMap && canStaffPayments && (
         <StaffPaymentsView
           user={user}
           initialMode={staffPaymentModeMap[safeModule]}
@@ -287,15 +308,20 @@ export default function App() {
         />
       )}
 
-      {(safeModule === 'users-add' || safeModule === 'users-manage' || safeModule === 'users-logs') && isAdmin && (
+      {(safeModule === 'users-add' || safeModule === 'users-manage' || safeModule === 'users-logs') && canUsers && (
         <AuditLogsView
           initialTab={safeModule === 'users-logs' ? 'logs' : 'users'}
           openCreateOnMount={quickAction === 'user'}
           onConsumeQuickAction={() => setQuickAction(null)}
+          onUserUpdated={(updated) => {
+            if (user && updated.id === user.id) {
+              setUser(updated);
+            }
+          }}
         />
       )}
 
-      {safeModule === 'system-guide' && <SystemGuideView />}
+      {safeModule === 'system-guide' && canSystemGuide && <SystemGuideView />}
 
       <OfflineIndicator />
     </AppShell>

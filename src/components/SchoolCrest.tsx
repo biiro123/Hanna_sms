@@ -1,104 +1,182 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 interface SchoolCrestProps {
   className?: string;
 }
 
+/**
+ * Official crest of Hanna Islamic Primary School (P.O Box 1, Butaleja, Uganda):
+ * Double dark forest-green circular seal, curved "HANNA ISLAMIC / PRIMARY SCHOOL" arc text,
+ * green crescent & star on left, framed open Quran on crossed Rehal stand on right,
+ * and curved bottom scroll ribbon reading "With Kuran We Live / نحي بالقرآن".
+ */
 export const SchoolCrest: React.FC<SchoolCrestProps> = ({ className = 'w-14 h-14' }) => {
+  const rawId = useId().replace(/:/g, '');
+  const arcOuterId = `hips-arc-outer-${rawId}`;
+  const arcInnerId = `hips-arc-inner-${rawId}`;
+  const ribbonTextTopId = `hips-ribbon-top-${rawId}`;
+  const ribbonTextSubId = `hips-ribbon-sub-${rawId}`;
+
   return (
     <svg
-      viewBox="0 0 140 120"
+      viewBox="0 0 220 206"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-label="Hanna Islamic Primary School Crest"
     >
-      {/* Outer Green Oval Frame */}
-      <ellipse
-        cx="70"
-        cy="54"
-        rx="48"
-        ry="44"
-        fill="#FFFFFF"
-        stroke="#155734"
-        strokeWidth="3"
-      />
-      <ellipse
-        cx="70"
-        cy="54"
-        rx="42"
-        ry="38"
-        fill="none"
-        stroke="#155734"
-        strokeWidth="1"
-        strokeOpacity="0.45"
-      />
+      <defs>
+        {/* Top curved arcs centered on (110, 96) going clockwise left-to-right across the upper semicircle */}
+        <path id={arcOuterId} d="M 46 96 A 64 64 0 0 1 174 96" />
+        <path id={arcInnerId} d="M 60 96 A 50 50 0 0 1 160 96" />
+        {/* Smooth bottom ribbon baseline paths */}
+        <path id={ribbonTextTopId} d="M 48 162 Q 110 176 172 162" />
+        <path id={ribbonTextSubId} d="M 54 176 Q 110 190 166 176" />
+      </defs>
 
-      {/* Top School Name */}
+      {/* Circular Seal Background & Double Forest-Green Borders */}
+      <circle cx="110" cy="96" r="88" fill="#FFFFFF" stroke="#1B512D" strokeWidth="2.8" />
+      <circle cx="110" cy="96" r="81.5" fill="none" stroke="#1B512D" strokeWidth="3.2" />
+
+      {/* Arched Header School Name */}
       <text
-        x="70"
-        y="30"
-        textAnchor="middle"
-        fill="#155734"
-        fontSize="8.2"
-        fontWeight="700"
-        fontFamily="Plus Jakarta Sans, sans-serif"
+        fill="#1B512D"
+        fontSize="12.5"
+        fontWeight="800"
+        fontFamily="Plus Jakarta Sans, Arial, sans-serif"
+        letterSpacing="0.8"
       >
-        HANNA ISLAMIC
-      </text>
-      <text
-        x="70"
-        y="39"
-        textAnchor="middle"
-        fill="#155734"
-        fontSize="7.4"
-        fontWeight="700"
-        fontFamily="Plus Jakarta Sans, sans-serif"
-      >
-        PRIMARY SCHOOL
+        <textPath href={`#${arcOuterId}`} startOffset="50%" textAnchor="middle">
+          HANNA ISLAMIC
+        </textPath>
       </text>
 
-      {/* Crescent and Star (Left) */}
-      <path
-        d="M46 47C40.5 47 36 51.5 36 57C36 62.5 40.5 67 46 67C42.8 65.3 41 61.5 41 57C41 52.5 42.8 48.7 46 47Z"
-        fill="#155734"
-      />
-      <polygon
-        points="49,53 50.3,56 53.5,56.2 51,58.3 51.8,61.4 49,59.7 46.2,61.4 47,58.3 44.5,56.2 47.7,56"
-        fill="#155734"
-      />
-
-      {/* Open Quran on Stand (Right) */}
-      <ellipse cx="83" cy="57" rx="17" ry="11" fill="#F8FAFC" stroke="#78350F" strokeWidth="1.8" />
-      <path d="M70 50C75 48 80 50 83 53C86 50 91 48 96 50V61C91 59 86 60 83 63C80 60 75 59 70 61V50Z" fill="#FFFBEB" stroke="#78350F" strokeWidth="1.4" />
-      <line x1="83" y1="53" x2="83" y2="63" stroke="#78350F" strokeWidth="1.2" />
-      <path d="M74 63L92 67M92 63L74 67" stroke="#78350F" strokeWidth="1.8" strokeLinecap="round" />
-
-      {/* Bottom Ribbon */}
-      <path d="M18 82L34 86V98L18 93L24 87.5L18 82Z" fill="#FFFFFF" stroke="#155734" strokeWidth="2" />
-      <path d="M122 82L106 86V98L122 93L116 87.5L122 82Z" fill="#FFFFFF" stroke="#155734" strokeWidth="2" />
-      <rect x="32" y="83" width="76" height="23" rx="2" fill="#FFFFFF" stroke="#155734" strokeWidth="2" />
       <text
-        x="70"
-        y="93"
-        textAnchor="middle"
-        fill="#155734"
-        fontSize="7"
-        fontWeight="700"
-        fontFamily="DM Sans, sans-serif"
+        fill="#1B512D"
+        fontSize="10.8"
+        fontWeight="800"
+        fontFamily="Plus Jakarta Sans, Arial, sans-serif"
+        letterSpacing="0.6"
       >
-        With Kuran We Live
+        <textPath href={`#${arcInnerId}`} startOffset="50%" textAnchor="middle">
+          PRIMARY SCHOOL
+        </textPath>
       </text>
-      <text
-        x="70"
-        y="102"
-        textAnchor="middle"
-        fill="#155734"
-        fontSize="7.2"
-        fontWeight="600"
-      >
-        نحيا بالقرآن
-      </text>
+
+      {/* Left Symbol: Islamic Crescent Moon & 5-Pointed Star */}
+      <g transform="translate(0, 2)">
+        <path
+          d="M 80 86 A 21 21 0 1 0 80 124 A 15.5 16.5 0 1 1 80 86 Z"
+          fill="#1B512D"
+        />
+        <polygon
+          points="83,95 85.4,101.6 92.4,101.8 86.8,106 88.8,112.7 83,108.8 77.2,112.7 79.2,106 73.6,101.8 80.6,101.6"
+          fill="#1B512D"
+        />
+      </g>
+
+      {/* Right Symbol: Framed Open Quran Resting on Crossed Wooden Rehal Stand */}
+      <g>
+        <ellipse
+          cx="143"
+          cy="107"
+          rx="32"
+          ry="23"
+          fill="#F9FAF8"
+          stroke="#4B5563"
+          strokeWidth="2.4"
+        />
+        <ellipse
+          cx="143"
+          cy="107"
+          rx="29.5"
+          ry="20.5"
+          fill="none"
+          stroke="#1B512D"
+          strokeOpacity="0.25"
+          strokeWidth="1"
+        />
+        {/* Wooden Crossed Rehal Legs */}
+        <path
+          d="M 124 114 L 162 125 M 162 114 L 124 125"
+          stroke="#6B3A19"
+          strokeWidth="3.8"
+          strokeLinecap="round"
+        />
+        {/* Quran Outer Brown Boards */}
+        <path
+          d="M 118 98 Q 130 91 143 99 Q 156 91 168 98 L 165 113 Q 154 107 143 114 Q 132 107 121 113 Z"
+          fill="#8B4D20"
+          stroke="#4A250C"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        {/* Open Cream/White Quran Pages */}
+        <path
+          d="M 121 96 Q 131 89 143 97 Q 155 89 165 96 L 163 110 Q 153 104 143 111 Q 133 104 123 110 Z"
+          fill="#FFFDF5"
+          stroke="#78350F"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        {/* Page Binding Crease & Subtle Calligraphy Lines */}
+        <line x1="143" y1="97" x2="143" y2="112" stroke="#78350F" strokeWidth="1.3" />
+        <path d="M 126 100 Q 133 96 139 100 M 126 104 Q 133 100 139 104" stroke="#B45309" strokeOpacity="0.45" strokeWidth="1" fill="none" />
+        <path d="M 147 100 Q 153 96 160 100 M 147 104 Q 153 100 160 104" stroke="#B45309" strokeOpacity="0.45" strokeWidth="1" fill="none" />
+      </g>
+
+      {/* Bottom Curved Scroll Ribbon Banner */}
+      <g>
+        {/* Left & Right Swallowtail Fold Ends */}
+        <path
+          d="M 12 146 L 44 152 L 44 176 L 14 170 L 24 158 Z"
+          fill="#FFFFFF"
+          stroke="#1B512D"
+          strokeWidth="2.4"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M 208 146 L 176 152 L 176 176 L 206 170 L 196 158 Z"
+          fill="#FFFFFF"
+          stroke="#1B512D"
+          strokeWidth="2.4"
+          strokeLinejoin="round"
+        />
+        {/* Ribbon Fold Shadow Wedges */}
+        <polygon points="36,174 44,176 44,183" fill="#1B512D" />
+        <polygon points="184,174 176,176 176,183" fill="#1B512D" />
+
+        {/* Main Curved Ribbon Body */}
+        <path
+          d="M 36 146 Q 110 162 184 146 L 184 182 Q 110 198 36 182 Z"
+          fill="#FFFFFF"
+          stroke="#1B512D"
+          strokeWidth="2.6"
+          strokeLinejoin="round"
+        />
+
+        {/* Curved Motto Texts Inside Ribbon */}
+        <text
+          fill="#1B512D"
+          fontSize="11.2"
+          fontWeight="800"
+          fontFamily="Plus Jakarta Sans, Arial, sans-serif"
+        >
+          <textPath href={`#${ribbonTextTopId}`} startOffset="50%" textAnchor="middle">
+            With Kuran We Live
+          </textPath>
+        </text>
+        <text
+          fill="#1B512D"
+          fontSize="11.5"
+          fontWeight="700"
+          fontFamily="Tahoma, Arial, sans-serif"
+        >
+          <textPath href={`#${ribbonTextSubId}`} startOffset="50%" textAnchor="middle">
+            نحي بالقرآن
+          </textPath>
+        </text>
+      </g>
     </svg>
   );
 };

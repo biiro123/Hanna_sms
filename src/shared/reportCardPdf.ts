@@ -108,19 +108,38 @@ export function downloadReportCardPdf(
 
   const cx = left + width / 2;
 
-  // Crest circle on top left
+  // Official Hanna Islamic Primary School Crest (top left)
   const ex = left + 42;
-  const ey = top - 44;
+  const ey = top - 45;
   const er = 21;
-  const k = er * 0.5523;
-  cmds.push(`${strokeRgb(0.08, 0.33, 0.2)} 1.3 w`);
+  const drawCirclePath = (cx0: number, cy0: number, rad: number) => {
+    const k0 = rad * 0.5523;
+    return (
+      `${cx0} ${cy0 + rad} m ${cx0 + k0} ${cy0 + rad} ${cx0 + rad} ${cy0 + k0} ${cx0 + rad} ${cy0} c ` +
+      `${cx0 + rad} ${cy0 - k0} ${cx0 + k0} ${cy0 - rad} ${cx0} ${cy0 - rad} c ` +
+      `${cx0 - k0} ${cy0 - rad} ${cx0 - rad} ${cy0 - k0} ${cx0 - rad} ${cy0} c ` +
+      `${cx0 - rad} ${cy0 + k0} ${cx0 - k0} ${cy0 + rad} ${cx0} ${cy0 + rad} c`
+    );
+  };
+  cmds.push(`1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ${drawCirclePath(ex, ey, er)} B`);
+  cmds.push(`${strokeRgb(0.106, 0.318, 0.176)} 1.3 w ${drawCirclePath(ex, ey, er - 2.3)} S`);
+  centeredText(ex, ey + 11.2, 3.8, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
+  centeredText(ex, ey + 7.5, 3.2, 'F2', 0.106, 0.318, 0.176, 'PRIMARY SCHOOL');
+  // Crescent & star (left)
   cmds.push(
-    `${ex} ${ey + er} m ${ex + k} ${ey + er} ${ex + er} ${ey + k} ${ex + er} ${ey} c ` +
-      `${ex + er} ${ey - k} ${ex + k} ${ey - er} ${ex} ${ey - er} c ` +
-      `${ex - k} ${ey - er} ${ex - er} ${ey - k} ${ex - er} ${ey} c ` +
-      `${ex - er} ${ey + k} ${ex - k} ${ey + er} ${ex} ${ey + er} c S`
+    `0.106 0.318 0.176 rg ${ex - 4.5} ${ey + 3.8} m ${ex - 11.5} ${ey + 3.2} ${ex - 11.5} ${ey - 5.2} ${ex - 4.5} ${ey - 5.8} c ` +
+      `${ex - 8.2} ${ey - 4.0} ${ex - 8.2} ${ey + 2.0} ${ex - 4.5} ${ey + 3.8} c f`
   );
-  centeredText(ex, ey - 2.5, 7.5, 'F2', 0.08, 0.33, 0.2, 'HIPS');
+  cmds.push(`0.106 0.318 0.176 rg ${drawCirclePath(ex - 4.6, ey - 1, 1.3)} f`);
+  // Open Quran on Rehal stand (right)
+  cmds.push(`0.42 0.22 0.1 RG 1.2 w ${ex + 1} ${ey - 4.5} m ${ex + 12.5} ${ey - 8} l ${ex + 12.5} ${ey - 4.5} m ${ex + 1} ${ey - 8} l S`);
+  cmds.push(
+    `1 0.99 0.94 rg 0.45 0.22 0.08 RG 0.8 w ${ex - 1} ${ey + 2} m ${ex + 6.5} ${ey + 0.5} l ${ex + 14} ${ey + 2} l ` +
+      `${ex + 13} ${ey - 4} l ${ex + 6.5} ${ey - 5.5} l ${ex} ${ey - 4} l h B`
+  );
+  // Curved bottom ribbon banner
+  rectBox(ex - 18, ey - er - 1, 36, 7.2, 1, 1, 1, 0.106, 0.318, 0.176);
+  centeredText(ex, ey - er + 1.4, 3.1, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
 
   // School Header
   centeredText(cx, top - 30, 14.5, 'F2', 0.075, 0.325, 0.196, 'HANNA ISLAMIC PRIMARY SCHOOL');

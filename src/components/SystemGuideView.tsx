@@ -45,22 +45,41 @@ export const SystemGuideView: React.FC = () => {
         </div>
       </div>
 
-      {/* Direct Server PDF Link Card */}
-      <div className="no-print bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-xs text-emerald-900">
-          <FileText className="w-4 h-4 text-[#16803C] shrink-0" />
-          <span>
-            Save an offline copy of the complete <strong>HANNA SMS System Guide (PDF)</strong> for teachers, bursars, and administrators.
-          </span>
+      {/* Direct Server PDF & Offline Bundle Cards (Sidebar Guide Only) */}
+      <div className="no-print grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-emerald-900">
+            <FileText className="w-4 h-4 text-[#16803C] shrink-0" />
+            <span>
+              Save an offline copy of the complete <strong>HANNA SMS System Guide (PDF)</strong> for teachers, bursars, and administrators.
+            </span>
+          </div>
+          <a
+            href="/api/app/download-manual"
+            download="HANNA_SMS_Full_System_Manual.pdf"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#16803C] hover:bg-[#126630] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Direct PDF Link</span>
+          </a>
         </div>
-        <a
-          href="/api/app/download-manual"
-          download="HANNA_SMS_Full_System_Manual.pdf"
-          className="inline-flex items-center gap-1.5 rounded-md bg-[#16803C] hover:bg-[#126630] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Direct PDF Link</span>
-        </a>
+
+        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-blue-950">
+            <Download className="w-4 h-4 text-[#0B63CE] shrink-0" />
+            <span>
+              Download the offline <strong>XAMPP PHP + MySQL Package (.zip)</strong> to host locally on a school server.
+            </span>
+          </div>
+          <a
+            href="/api/app/download-xampp"
+            download="hanna-sms-xampp.zip"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#0B63CE] hover:bg-[#0952AD] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download (.zip)</span>
+          </a>
+        </div>
       </div>
 
       {/* Sections Grid */}

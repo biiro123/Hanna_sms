@@ -39,6 +39,7 @@ function initSchema(db: DatabaseSync): void {
       role TEXT NOT NULL CHECK (role IN ('admin', 'bursar', 'teacher')),
       password_hash TEXT NOT NULL,
       assigned_class TEXT,
+      permissions TEXT,
       status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -166,6 +167,12 @@ function initSchema(db: DatabaseSync): void {
   const studentColNames = new Set(studentCols.map((c) => c.name));
   if (!studentColNames.has('passport_photo')) {
     db.exec('ALTER TABLE students ADD COLUMN passport_photo TEXT');
+  }
+
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  const userColNames = new Set(userCols.map((c) => c.name));
+  if (!userColNames.has('permissions')) {
+    db.exec('ALTER TABLE users ADD COLUMN permissions TEXT');
   }
 
   db.exec(`

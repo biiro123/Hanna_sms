@@ -2,12 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Download, FileText, Printer } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type {
-  AuthUser,
-  FinancePayment,
-  SchoolClass,
-  SchoolTerm,
-  Student,
+import {
+  hasPermission,
+  type AuthUser,
+  type FinancePayment,
+  type SchoolClass,
+  type SchoolTerm,
+  type Student,
 } from '../shared/types.ts';
 import { SchoolReportHeader } from './SchoolReportHeader.tsx';
 
@@ -50,16 +51,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   user,
   initialReport,
 }) => {
-  const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
-  const defaultReport: ReportType = isFinanceAuthorized ? 'daily' : 'student-list';
+  const canViewFinanceReports = hasPermission(user, 'reports_finance');
+  const canViewStudentList = hasPermission(user, 'reports_students');
+  const defaultReport: ReportType = canViewFinanceReports ? 'daily' : 'student-list';
 
   const resolveReport = useCallback(
     (req?: ReportType): ReportType => {
       if (!req) return defaultReport;
-      if (!isFinanceAuthorized && req !== 'student-list') return 'student-list';
+      if (!canViewFinanceReports && req !== 'student-list') {
+        return canViewStudentList ? 'student-list' : 'daily';
+      }
+      if (req === 'student-list' && !canViewStudentList && canViewFinanceReports) {
+        return 'daily';
+      }
       return req;
     },
-    [defaultReport, isFinanceAuthorized]
+    [defaultReport, canViewFinanceReports, canViewStudentList]
   );
 
   const [activeReport, setActiveReport] = useState<ReportType>(() => resolveReport(initialReport));
@@ -115,7 +122,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const loadReport = useCallback(async () => {
     setLoading(true);
     try {
-      if ((activeReport === 'daily' || activeReport === 'term' || activeReport === 'annual') && isFinanceAuthorized) {
+      if ((activeReport === 'daily' || activeReport === 'term' || activeReport === 'annual') && canViewFinanceReports) {
         const params = new URLSearchParams({ mode: activeReport });
         if (activeReport === 'daily') params.set('date', selectedDate);
         else if (activeReport === 'term') params.set('term_year', selectedTermYear);
@@ -126,7 +133,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         );
         setCollectionRows(res.rows);
         setCollectionTotal(res.total_collected);
-      } else if (activeReport === 'student-statement' && isFinanceAuthorized) {
+      } else if (activeReport === 'student-statement' && canViewFinanceReports) {
         if (selectedStudentId) {
           const res = await apiFetch<{ student: Student; payments: FinancePayment[] }>(
             `/api/students/${selectedStudentId}`
@@ -135,16 +142,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         } else {
           setStatementDetail(null);
         }
-      } else if (activeReport === 'profit-loss' && isFinanceAuthorized) {
+      } else if (activeReport === 'profit-loss' && canViewFinanceReports) {
         const res = await apiFetch<FinancialStatement>('/api/reports/financial-statement');
         setProfitLoss(res);
-      } else if (activeReport === 'outstanding' && isFinanceAuthorized) {
+      } else if (activeReport === 'outstanding' && canViewFinanceReports) {
         const params = new URLSearchParams();
         if (classFilter) params.set('class_id', classFilter);
         params.set('balance_status', balanceFilter);
         const res = await apiFetch<{ rows: DefaulterRow[] }>(`/api/reports/fee-defaulters?${params.toString()}`);
         setDefaulters(res.rows);
-      } else if (activeReport === 'student-list') {
+      } else if (activeReport === 'student-list' && canViewStudentList) {
         const params = new URLSearchParams();
         if (classFilter) params.set('class_id', classFilter);
         if (statusFilter) params.set('status', statusFilter);
@@ -162,7 +169,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   }, [
     activeReport,
-    isFinanceAuthorized,
+    canViewFinanceReports,
+    canViewStudentList,
     selectedDate,
     selectedTermYear,
     selectedYear,
@@ -298,7 +306,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {/* Top Quick Report Switcher */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
-          {isFinanceAuthorized && (
+          {canViewFinanceReports && (
             <>
               {(
                 [
@@ -323,15 +331,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               ))}
             </>
           )}
-          <button
-            type="button"
-            onClick={() => setActiveReport('student-list')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-              activeReport === 'student-list' ? 'bg-[#0B63CE] text-white' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            Student List
-          </button>
+          {canViewStudentList && (
+            <button
+              type="button"
+              onClick={() => setActiveReport('student-list')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                activeReport === 'student-list' ? 'bg-[#0B63CE] text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              Student List
+            </button>
+          )}
         </div>
       </div>
 

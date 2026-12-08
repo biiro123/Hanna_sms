@@ -35,20 +35,22 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
       'HANNA SMS is the institutional School Management ERP for Hanna Islamic Primary School (P.O Box 1, Butaleja, Uganda). It integrates admissions, staff records, UGX school fees, operational expenditures, UNEB PLE P7 grading, end-of-term 40%/60% student report cards, institutional reports, and security audit logging.',
     ],
     steps: [
-      'Admin / Headteacher: Full access across all modules including User Management, Audit Logs, Staff, Classes, Students, Finance, Expenses, Academics, Report Cards, and Reports.',
-      'Bursar / Accountant: Access to Dashboard financial KPIs, Students, Classes fee setup, Finance Setup (Academic Year, Terms, Fee Categories, Fee Structures, Assign Fees), Fee Collection, Debtors, Expenses, and Finance Reports.',
-      'Teacher: Access to Academic Dashboard KPIs, Staff & Class directories, Student profiles (without sensitive financial balances), Academics (Subjects, Marks, Mark Lists, Promotion), End-of-Term Report Cards, and Student List reports.',
+      'Admin / Headteacher: Full access across all modules and control over which Dashboard cards and sidebar modules each user account can view or manage.',
+      'Bursar / Accountant: Default access to Dashboard Finance totals, Students, Classes fee setup, Tuition Fee Collection, Expenses, Staff Payments, Finance Reports, and System Guide (Admin can adjust per user).',
+      'Teacher: Default access strictly scoped to Academic Dashboard KPIs, Staff & Class directories, Student profiles (without fees or salaries), Academics, Report Cards, and Class Attendance (Finance is hidden unless explicitly enabled by Admin).',
     ],
   },
   {
-    heading: '2. Login, Security & Navigation',
+    heading: '2. Login, App Installation (PC & Phone) & Sidebar Downloads',
     paragraphs: [
-      'All internal data routes are protected by signed token authentication and role-based access control. Every create, edit, delete, and login action is recorded in Audit Logs.',
+      'All internal data routes are protected by signed token authentication and per-user permission enforcement. The System Guide PDF and Offline XAMPP (.zip) archive are located exclusively inside the authenticated left sidebar so the Login page stays focused and uncluttered.',
     ],
     steps: [
-      'Step 1: Open the Login page and enter your assigned Username and Password (input fields remain private and masked).',
-      'Step 2: Use the blue collapsible left sidebar on desktop (or the menu drawer on mobile) to open any module section.',
-      'Step 3: Click Install / Download in the green top header to install HANNA SMS on desktop/phone as a standalone app or download the offline XAMPP PHP bundle.',
+      'Login: Enter your Username and Password on the Login screen (all inputs are private; no administrative credentials or setup files are exposed publicly).',
+      'Install on Computer (Windows/Mac): Open HANNA SMS in Chrome or Edge in a standalone browser window (click Open App in New Tab to Install if viewing inside an embedded frame), then click Install App in the top header or Login card to add HANNA SMS to your desktop or Start Menu.',
+      'Install on Phone (Android / iPhone): On Android Chrome, tap Install App (or browser menu -> Install app / Add to Home screen). On iPhone Safari, tap Share -> Add to Home Screen.',
+      'Mobile Form Buttons: All pop-up registration and edit dialogs pin primary action buttons (Register Student, Save, Create Account) cleanly at the bottom of the screen so they stay easy to tap on phones.',
+      'System Guide & Offline ZIP: After signing in, open System Guide & PDF in the left sidebar to read the interactive walkthrough, download the Full System Manual PDF, or download the Offline XAMPP PHP + MySQL (.zip) package.',
     ],
   },
   {
@@ -147,14 +149,15 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
     ],
   },
   {
-    heading: '11. User Accounts & Audit Logs (Admin Only)',
+    heading: '11. User Accounts, Custom Permissions & Audit Logs (Admin Only)',
     paragraphs: [
-      'Control staff portal access and monitor system security.',
+      'Control exactly what modules and dashboard sections each staff user can access, and audit every portal action.',
     ],
     steps: [
-      'Open Users -> Add User to create Admin, Bursar, or Teacher login accounts.',
-      'Open Users -> Manage Users to reset passwords or activate/deactivate accounts.',
-      'Open Users -> Audit Logs to filter and export CSV trails of logins, student edits, fee receipts, staff payments, attendance, and marks.',
+      'Add User & Assign Modules: Open Users -> Add User, enter account credentials, pick a role template (Admin, Bursar, Teacher), and tick or untick individual permissions across Dashboard & Finance, School Operations, Academics & Attendance, and Reports & System.',
+      'Edit Permissions Anytime: Open Users -> Manage Users and click Permissions on any user row to grant or remove finance/module access immediately without creating a new account. Unchecked items are hidden from the user Dashboard/sidebar and blocked on the server.',
+      'Password & Status Controls: Reset staff passwords or toggle Active/Inactive status under Users -> Manage Users.',
+      'Audit Logs: Open Users -> Audit Logs to filter and export CSV security trails of logins, permission changes, fee receipts, staff payments, attendance, and marks.',
     ],
   },
 ];

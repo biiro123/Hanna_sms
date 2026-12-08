@@ -302,7 +302,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
             <button
               type="button"
               onClick={() => openCreate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16803C] hover:bg-[#126630] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16803C] hover:bg-[#126630] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add Payment</span>
@@ -734,7 +734,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}

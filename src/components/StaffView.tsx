@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type { AuthUser, StaffMember } from '../shared/types.ts';
+import { hasPermission, type AuthUser, type StaffMember } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -118,7 +118,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [idCardStaff, setIdCardStaff] = useState<StaffMember | null>(null);
 
   const isAdmin = user.role === 'admin';
-  const showSalary = user.role !== 'teacher';
+  const showSalary =
+    hasPermission(user, 'staff_payments') || hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
 
   const loadStaff = useCallback(async () => {
     setLoading(true);
@@ -339,7 +340,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
             <button
               type="button"
               onClick={openCreate}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add Staff</span>
@@ -686,7 +687,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}

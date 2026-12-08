@@ -11,11 +11,12 @@ import {
   UserX,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
-import type {
-  AuthUser,
-  SchoolClass,
-  StudentAttendanceRecord,
-  TeacherAttendanceRecord,
+import {
+  hasPermission,
+  type AuthUser,
+  type SchoolClass,
+  type StudentAttendanceRecord,
+  type TeacherAttendanceRecord,
 } from '../shared/types.ts';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -31,9 +32,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   initialMode = 'teachers',
 }) => {
   const isAdmin = user.role === 'admin';
-  const canMarkStudents = user.role === 'admin' || user.role === 'teacher';
+  const canViewTeachers = hasPermission(user, 'attendance_teachers');
+  const canMarkStudents = hasPermission(user, 'attendance_students');
 
-  const [mode, setMode] = useState<AttendanceMode>(initialMode);
+  const [mode, setMode] = useState<AttendanceMode>(() => {
+    if (initialMode === 'teachers' && !canViewTeachers && canMarkStudents) return 'students';
+    if (initialMode === 'students' && !canMarkStudents && canViewTeachers) return 'teachers';
+    return initialMode;
+  });
   const [liveClock, setLiveClock] = useState<string>('');
   const [serverDate, setServerDate] = useState<string>(() =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date())
@@ -66,8 +72,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode]);
+    if (initialMode === 'teachers' && !canViewTeachers && canMarkStudents) {
+      setMode('students');
+    } else if (initialMode === 'students' && !canMarkStudents && canViewTeachers) {
+      setMode('teachers');
+    } else {
+      setMode(initialMode);
+    }
+  }, [initialMode, canViewTeachers, canMarkStudents]);
 
   // Live Uganda East Africa Time (EAT) automatic clock
   useEffect(() => {
@@ -89,6 +101,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   }, []);
 
   const loadTeacherAttendance = useCallback(async () => {
+    if (!canViewTeachers) {
+      setTeacherLoading(false);
+      return;
+    }
     setTeacherLoading(true);
     try {
       const res = await apiFetch<{
@@ -108,7 +124,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     } finally {
       setTeacherLoading(false);
     }
-  }, [selectedDate]);
+  }, [canViewTeachers, selectedDate]);
 
   useEffect(() => {
     if (!canMarkStudents) return;
@@ -377,16 +393,18 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
         {/* Mode Switcher & Date/Class Filters */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-100">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMode('teachers')}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                mode === 'teachers' ? 'bg-[#0B63CE] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              Teachers Daily Attendance (Auto Time)
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canViewTeachers && (
+              <button
+                type="button"
+                onClick={() => setMode('teachers')}
+                className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  mode === 'teachers' ? 'bg-[#0B63CE] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                Teachers Daily Attendance (Auto Time)
+              </button>
+            )}
             {canMarkStudents && (
               <button
                 type="button"
@@ -442,7 +460,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       </div>
 
       {/* Teachers Attendance View */}
-      {mode === 'teachers' && (
+      {mode === 'teachers' && canViewTeachers && (
         <>
           <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-white rounded-xl border border-slate-200 p-3.5">

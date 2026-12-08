@@ -1,7 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, KeyRound, Plus, Search, Shield } from 'lucide-react';
+import { CheckSquare, Download, KeyRound, Plus, Search, Shield, SlidersHorizontal } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
-import type { ActivityLog, AuthUser, UserRole } from '../shared/types.ts';
+import {
+  ALL_PERMISSION_KEYS,
+  getDefaultPermissionsForRole,
+  normalizePermissions,
+  PERMISSION_METADATA,
+  type ActivityLog,
+  type AuthUser,
+  type PermissionKey,
+  type PermissionMeta,
+  type UserRole,
+} from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 
 interface PortalUserRow extends AuthUser {
@@ -12,12 +22,21 @@ interface AuditLogsViewProps {
   initialTab?: 'logs' | 'users';
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
+  onUserUpdated?: (user: AuthUser) => void;
 }
+
+const PERMISSION_CATEGORIES: PermissionMeta['category'][] = [
+  'Dashboard & Finance',
+  'School Operations',
+  'Academics & Attendance',
+  'Reports & System',
+];
 
 export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   initialTab = 'users',
   openCreateOnMount = false,
   onConsumeQuickAction,
+  onUserUpdated,
 }) => {
   const [activeTab, setActiveTab] = useState<'logs' | 'users'>(initialTab);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
@@ -35,8 +54,17 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   const [role, setRole] = useState<UserRole>('teacher');
   const [assignedClass, setAssignedClass] = useState('');
   const [password, setPassword] = useState('');
+  const [selectedPermissions, setSelectedPermissions] = useState<PermissionKey[]>(() =>
+    getDefaultPermissionsForRole('teacher')
+  );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Edit Permissions & Access Modal
+  const [permTarget, setPermTarget] = useState<PortalUserRow | null>(null);
+  const [editRole, setEditRole] = useState<UserRole>('teacher');
+  const [editAssignedClass, setEditAssignedClass] = useState('');
+  const [editPermissions, setEditPermissions] = useState<PermissionKey[]>([]);
 
   // Reset Password Modal
   const [resetTarget, setResetTarget] = useState<PortalUserRow | null>(null);
@@ -71,6 +99,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     if (openCreateOnMount) {
       setActiveTab('users');
       setFormError(null);
+      setRole('teacher');
+      setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
       setModalOpen(true);
       onConsumeQuickAction?.();
     }
@@ -79,6 +109,11 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const togglePermInList = (list: PermissionKey[], key: PermissionKey, targetRole: UserRole): PermissionKey[] => {
+    if (targetRole === 'admin' && key === 'users') return list;
+    return list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,6 +128,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           role,
           assigned_class: assignedClass || null,
           password,
+          permissions: selectedPermissions,
         }),
       });
       setModalOpen(false);
@@ -100,9 +136,43 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       setFullName('');
       setAssignedClass('');
       setPassword('');
+      setRole('teacher');
+      setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
       await loadData();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create portal account.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openPermissionsModal = (u: PortalUserRow) => {
+    setFormError(null);
+    setPermTarget(u);
+    setEditRole(u.role);
+    setEditAssignedClass(u.assigned_class ?? '');
+    setEditPermissions(normalizePermissions(u.permissions, u.role));
+  };
+
+  const handleSavePermissions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!permTarget) return;
+    setFormError(null);
+    setSaving(true);
+    try {
+      const res = await apiFetch<{ user: PortalUserRow }>(`/api/users/${permTarget.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          role: editRole,
+          assigned_class: editAssignedClass || null,
+          permissions: editPermissions,
+        }),
+      });
+      setPermTarget(null);
+      onUserUpdated?.(res.user);
+      await loadData();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save user permissions.');
     } finally {
       setSaving(false);
     }
@@ -169,12 +239,12 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
           {activeTab === 'logs' ? (
             <button
               type="button"
               onClick={exportLogsCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export Audit CSV</span>
@@ -184,9 +254,11 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               type="button"
               onClick={() => {
                 setFormError(null);
+                setRole('teacher');
+                setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
                 setModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Create Staff Login</span>
@@ -324,48 +396,64 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                   <th className="py-3 px-4">Username</th>
                   <th className="py-3 px-4">Staff Member</th>
                   <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Scope</th>
+                  <th className="py-3 px-4">Scope &amp; Modules</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Reset Password / Status</th>
+                  <th className="py-3 px-4 text-right">Permissions / Password / Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {users.map((u, idx) => (
-                  <tr key={u.id} className="hover:bg-slate-50/80">
-                    <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums">{idx + 1}</td>
-                    <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-800">{u.username}</td>
-                    <td className="py-3 px-4 font-medium text-slate-900">{u.full_name}</td>
-                    <td className="py-3 px-4 text-xs font-semibold text-blue-700 uppercase">{u.role}</td>
-                    <td className="py-3 px-4 text-xs text-slate-600">{u.assigned_class ?? 'Standard'}</td>
-                    <td className="py-3 px-4 text-xs font-semibold">
-                      <span className={u.status === 'Active' ? 'text-emerald-700' : 'text-slate-500'}>{u.status}</span>
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormError(null);
-                            setNewPassword('');
-                            setResetTarget(u);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          <span>Reset Password</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleUserStatus(u)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-                        >
-                          <Shield className="w-3.5 h-3.5" />
-                          <span>{u.status === 'Active' ? 'Deactivate' : 'Activate'}</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {users.map((u, idx) => {
+                  const permCount = normalizePermissions(u.permissions, u.role).length;
+                  return (
+                    <tr key={u.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums">{idx + 1}</td>
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-800">{u.username}</td>
+                      <td className="py-3 px-4 font-medium text-slate-900">{u.full_name}</td>
+                      <td className="py-3 px-4 text-xs font-semibold text-blue-700 uppercase">{u.role}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600">
+                        <div>{u.assigned_class ?? 'Standard'}</div>
+                        <div className="text-[11px] font-semibold text-[#16803C]">
+                          {permCount} of {ALL_PERMISSION_KEYS.length} modules
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-xs font-semibold">
+                        <span className={u.status === 'Active' ? 'text-emerald-700' : 'text-slate-500'}>{u.status}</span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openPermissionsModal(u)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-[#0B63CE] hover:bg-blue-100 cursor-pointer"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span>Permissions</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormError(null);
+                              setNewPassword('');
+                              setResetTarget(u);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>Reset Password</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserStatus(u)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Shield className="w-3.5 h-3.5" />
+                            <span>{u.status === 'Active' ? 'Deactivate' : 'Activate'}</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -376,7 +464,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       <Modal
         open={modalOpen}
         title="Create Staff Portal Account"
-        subtitle="Passwords are salted and hashed with scrypt on the server."
+        subtitle="Select a role preset and customize exact modules and dashboard sections this user can see."
+        maxWidthClass="max-w-2xl"
         onClose={() => setModalOpen(false)}
       >
         <form onSubmit={handleCreateUser} className="space-y-4">
@@ -413,11 +502,15 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">Access Role</label>
               <select
                 value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
+                onChange={(e) => {
+                  const nextRole = e.target.value as UserRole;
+                  setRole(nextRole);
+                  setSelectedPermissions(getDefaultPermissionsForRole(nextRole));
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               >
-                <option value="teacher">Teacher (Academics & Students)</option>
-                <option value="bursar">Bursar (Finance & Expenses)</option>
+                <option value="teacher">Teacher (Academics &amp; Students)</option>
+                <option value="bursar">Bursar (Finance &amp; Expenses)</option>
                 <option value="admin">Admin / Headteacher (Full Access)</option>
               </select>
             </div>
@@ -446,7 +539,77 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          {/* Granular Module & Dashboard Permissions Checklist */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <CheckSquare className="w-3.5 h-3.5 text-[#0B63CE]" />
+                  <span>Assigned Modules &amp; Dashboard Visibility ({selectedPermissions.length}/{ALL_PERMISSION_KEYS.length})</span>
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Uncheck Dashboard Finance or Tuition boxes to keep financial data hidden from this user.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPermissions(getDefaultPermissionsForRole(role))}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Role Default
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPermissions([...ALL_PERMISSION_KEYS])}
+                  className="rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#0B63CE] hover:bg-blue-100 cursor-pointer"
+                >
+                  Select All
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {PERMISSION_CATEGORIES.map((category) => {
+                const items = PERMISSION_METADATA.filter((p) => p.category === category);
+                return (
+                  <div key={category} className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0B63CE]">
+                      {category}
+                    </p>
+                    {items.map((perm) => {
+                      const checked = selectedPermissions.includes(perm.key);
+                      const locked = role === 'admin' && perm.key === 'users';
+                      return (
+                        <label
+                          key={perm.key}
+                          className={`flex items-start gap-2 rounded p-1 text-xs ${
+                            locked ? 'opacity-70 cursor-not-allowed' : 'hover:bg-slate-50 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={locked}
+                            onChange={() =>
+                              setSelectedPermissions((prev) => togglePermInList(prev, perm.key, role))
+                            }
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#0B63CE]"
+                          />
+                          <span className="leading-tight">
+                            <span className="font-semibold text-slate-800 block">{perm.label}</span>
+                            <span className="text-[10px] text-slate-500">{perm.description}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}
@@ -460,6 +623,130 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
             >
               {saving ? 'Creating...' : 'Create Account'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Permissions & Access Modal */}
+      <Modal
+        open={Boolean(permTarget)}
+        title={`Assign Permissions — ${permTarget?.full_name ?? ''}`}
+        subtitle={`Username: ${permTarget?.username ?? ''} · Changes take effect immediately across sidebar, dashboard & API.`}
+        maxWidthClass="max-w-2xl"
+        onClose={() => setPermTarget(null)}
+      >
+        <form onSubmit={handleSavePermissions} className="space-y-4">
+          {formError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Access Role</label>
+              <select
+                value={editRole}
+                onChange={(e) => {
+                  const nextRole = e.target.value as UserRole;
+                  setEditRole(nextRole);
+                  setEditPermissions(getDefaultPermissionsForRole(nextRole));
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="teacher">Teacher</option>
+                <option value="bursar">Bursar</option>
+                <option value="admin">Admin / Headteacher</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Class / Office</label>
+              <input
+                type="text"
+                value={editAssignedClass}
+                onChange={(e) => setEditAssignedClass(e.target.value)}
+                placeholder="e.g. P7 Blue"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-900">
+                Allowed Modules &amp; Dashboard Sections ({editPermissions.length}/{ALL_PERMISSION_KEYS.length})
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditPermissions(getDefaultPermissionsForRole(editRole))}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Reset to Role Default
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditPermissions([...ALL_PERMISSION_KEYS])}
+                  className="rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-[#0B63CE] hover:bg-blue-100 cursor-pointer"
+                >
+                  Select All
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {PERMISSION_CATEGORIES.map((category) => {
+                const items = PERMISSION_METADATA.filter((p) => p.category === category);
+                return (
+                  <div key={category} className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0B63CE]">
+                      {category}
+                    </p>
+                    {items.map((perm) => {
+                      const checked = editPermissions.includes(perm.key);
+                      const locked = editRole === 'admin' && perm.key === 'users';
+                      return (
+                        <label
+                          key={perm.key}
+                          className={`flex items-start gap-2 rounded p-1 text-xs ${
+                            locked ? 'opacity-70 cursor-not-allowed' : 'hover:bg-slate-50 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={locked}
+                            onChange={() =>
+                              setEditPermissions((prev) => togglePermInList(prev, perm.key, editRole))
+                            }
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#0B63CE]"
+                          />
+                          <span className="leading-tight">
+                            <span className="font-semibold text-slate-800 block">{perm.label}</span>
+                            <span className="text-[10px] text-slate-500">{perm.description}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPermTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-[#16803C] px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Permissions'}
             </button>
           </div>
         </form>
@@ -488,7 +775,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setResetTarget(null)}

@@ -111,20 +111,35 @@ export function downloadReceiptPdf(
 
   const cx = cardX + cardW / 2;
 
-  // Simple Emblem Ring
-  cmds.push(`${strokeRgb(0.08, 0.35, 0.2)} 1.2 w`);
-  // Circle approximation with 4 Bezier segments around (cx, 738), r=20
+  // Official Hanna Islamic Primary School Crest
   const ex = cx;
-  const ey = 738;
-  const r = 19;
-  const k = r * 0.5523;
+  const ey = 740;
+  const er = 20;
+  const drawCirclePath = (cx0: number, cy0: number, rad: number) => {
+    const k0 = rad * 0.5523;
+    return (
+      `${cx0} ${cy0 + rad} m ${cx0 + k0} ${cy0 + rad} ${cx0 + rad} ${cy0 + k0} ${cx0 + rad} ${cy0} c ` +
+      `${cx0 + rad} ${cy0 - k0} ${cx0 + k0} ${cy0 - rad} ${cx0} ${cy0 - rad} c ` +
+      `${cx0 - k0} ${cy0 - rad} ${cx0 - rad} ${cy0 - k0} ${cx0 - rad} ${cy0} c ` +
+      `${cx0 - rad} ${cy0 + k0} ${cx0 - k0} ${cy0 + rad} ${cx0} ${cy0 + rad} c`
+    );
+  };
+  cmds.push(`1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ${drawCirclePath(ex, ey, er)} B`);
+  cmds.push(`${strokeRgb(0.106, 0.318, 0.176)} 1.2 w ${drawCirclePath(ex, ey, er - 2.2)} S`);
+  centeredText(ex, ey + 10.6, 3.6, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
+  centeredText(ex, ey + 7.1, 3.1, 'F2', 0.106, 0.318, 0.176, 'PRIMARY SCHOOL');
   cmds.push(
-    `${ex} ${ey + r} m ${ex + k} ${ey + r} ${ex + r} ${ey + k} ${ex + r} ${ey} c ` +
-      `${ex + r} ${ey - k} ${ex + k} ${ey - r} ${ex} ${ey - r} c ` +
-      `${ex - k} ${ey - r} ${ex - r} ${ey - k} ${ex - r} ${ey} c ` +
-      `${ex - r} ${ey + k} ${ex - k} ${ey + r} ${ex} ${ey + r} c S`
+    `0.106 0.318 0.176 rg ${ex - 4.2} ${ey + 3.5} m ${ex - 11} ${ey + 3} ${ex - 11} ${ey - 5} ${ex - 4.2} ${ey - 5.5} c ` +
+      `${ex - 7.8} ${ey - 3.8} ${ex - 7.8} ${ey + 1.8} ${ex - 4.2} ${ey + 3.5} c f`
   );
-  centeredText(cx, 735, 7, 'F2', 0.08, 0.35, 0.2, 'HIPS');
+  cmds.push(`0.106 0.318 0.176 rg ${drawCirclePath(ex - 4.4, ey - 1, 1.2)} f`);
+  cmds.push(`0.42 0.22 0.1 RG 1.1 w ${ex + 1} ${ey - 4.2} m ${ex + 12} ${ey - 7.5} l ${ex + 12} ${ey - 4.2} m ${ex + 1} ${ey - 7.5} l S`);
+  cmds.push(
+    `1 0.99 0.94 rg 0.45 0.22 0.08 RG 0.8 w ${ex - 0.8} ${ey + 2} m ${ex + 6.2} ${ey + 0.5} l ${ex + 13.5} ${ey + 2} l ` +
+      `${ex + 12.5} ${ey - 3.8} l ${ex + 6.2} ${ey - 5.2} l ${ex} ${ey - 3.8} l h B`
+  );
+  rectBox(ex - 17, ey - er - 1, 34, 7, 1, 1, 1, 0.106, 0.318, 0.176);
+  centeredText(ex, ey - er + 1.2, 3.0, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
 
   // School Name, PO Box, Receipt Title Badge
   centeredText(cx, 696, 15, 'F2', 0.043, 0.306, 0.635, 'HANNA ISLAMIC PRIMARY SCHOOL');
@@ -302,6 +317,21 @@ export function downloadStaffPaymentReceiptPdf(payment: StaffPayment): void {
   rectFill(cardX, cardBottom, cardW, 6, 0.043, 0.388, 0.808); // Blue bottom bar
 
   const cx = cardX + cardW / 2;
+  // Compact school crest on top-left of staff payment voucher
+  const sx = cardX + 46;
+  const sy = 735;
+  const sr = 18;
+  const sk = sr * 0.5523;
+  cmds.push(
+    `1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ` +
+      `${sx} ${sy + sr} m ${sx + sk} ${sy + sr} ${sx + sr} ${sy + sk} ${sx + sr} ${sy} c ` +
+      `${sx + sr} ${sy - sk} ${sx + sk} ${sy - sr} ${sx} ${sy - sr} c ` +
+      `${sx - sk} ${sy - sr} ${sx - sr} ${sy - sk} ${sx - sr} ${sy} c ` +
+      `${sx - sr} ${sy + sk} ${sx - sk} ${sy + sr} ${sx} ${sy + sr} c B`
+  );
+  centeredText(sx, sy + 7, 3.2, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
+  rectBox(sx - 15, sy - sr - 1, 30, 6.5, 1, 1, 1, 0.106, 0.318, 0.176);
+  centeredText(sx, sy - sr + 1.1, 2.7, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
   centeredText(cx, 742, 14, 'F2', 0.08, 0.12, 0.18, 'HANNA ISLAMIC PRIMARY SCHOOL');
   centeredText(cx, 725, 9.5, 'F1', 0.35, 0.4, 0.48, 'P.O BOX 1, BUTALEJA UGANDA');
   centeredText(cx, 704, 12, 'F2', 0.043, 0.388, 0.808, 'STAFF PAYMENT VOUCHER & OFFICIAL RECEIPT');

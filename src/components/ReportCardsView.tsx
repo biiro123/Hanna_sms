@@ -16,12 +16,13 @@ import {
   scoreToPleGrade,
 } from '../shared/grading.ts';
 import { downloadReportCardPdf, type EmbeddedJpegPhoto } from '../shared/reportCardPdf.ts';
-import type {
-  AuthUser,
-  ReportCardSubjectRow,
-  SchoolClass,
-  Student,
-  StudentReportCardResponse,
+import {
+  hasPermission,
+  type AuthUser,
+  type ReportCardSubjectRow,
+  type SchoolClass,
+  type Student,
+  type StudentReportCardResponse,
 } from '../shared/types.ts';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -82,7 +83,7 @@ async function blobToEmbeddedJpeg(blob: Blob): Promise<EmbeddedJpegPhoto | null>
 }
 
 export const ReportCardsView: React.FC<ReportCardsViewProps> = ({ user }) => {
-  const canEdit = user.role === 'admin' || user.role === 'teacher';
+  const canEdit = hasPermission(user, 'report_cards');
 
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [students, setStudents] = useState<Student[]>([]);

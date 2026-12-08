@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type { AuthUser, DashboardSummary } from '../shared/types.ts';
+import { hasPermission, type AuthUser, type DashboardSummary } from '../shared/types.ts';
 import type { ModuleId } from './AppShell.tsx';
 
 interface DashboardViewProps {
@@ -69,9 +69,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
   }
 
-  const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
-  const canEditStudents = user.role === 'admin' || user.role === 'bursar';
-  const canEnterMarks = user.role === 'admin' || user.role === 'teacher';
+  const canSeeDashboardFinance = hasPermission(user, 'dashboard_finance');
+  const canSeeClassFees = canSeeDashboardFinance || hasPermission(user, 'finance');
+  const canEditStudents = hasPermission(user, 'students');
+  const canCollectFee = hasPermission(user, 'finance');
+  const canRecordExpense = hasPermission(user, 'expenses');
+  const canEnterMarks = hasPermission(user, 'academics');
+  const canViewClasses = hasPermission(user, 'classes');
 
   return (
     <div className="space-y-6">
@@ -79,11 +83,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
-            {user.role === 'teacher'
-              ? 'Academic & Class Overview'
-              : user.role === 'bursar'
+            {canSeeDashboardFinance
+              ? user.role === 'bursar'
                 ? 'Bursary & Tuition Overview'
-                : 'School Operations Overview'}
+                : 'School Operations Overview'
+              : 'Academic & Class Overview'}
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
             Term 2, 2026 · Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda
@@ -101,7 +105,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span>Register Student</span>
             </button>
           )}
-          {isFinanceAuthorized && (
+          {canCollectFee && (
             <button
               type="button"
               onClick={() => onQuickAction('payment')}
@@ -121,7 +125,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span>Enter Exam Marks</span>
             </button>
           )}
-          {isFinanceAuthorized && (
+          {canRecordExpense && (
             <button
               type="button"
               onClick={() => onQuickAction('expense')}
@@ -135,7 +139,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* KPI Summary Cards */}
-      {isFinanceAuthorized ? (
+      {canSeeDashboardFinance ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="rounded-xl border border-slate-200 bg-white p-5">
             <p className="text-xs font-medium text-slate-500">Total Active Students</p>
@@ -220,7 +224,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {/* Main Content Tables */}
-      {isFinanceAuthorized && (
+      {canSeeDashboardFinance && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           {/* Recent Fee Payments */}
           <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
@@ -229,14 +233,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <h3 className="font-display text-base font-semibold text-slate-900">Recent Fee Payments</h3>
                 <p className="text-xs text-slate-500">Latest student tuition receipts in UGX</p>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('finance-payments')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
-              >
-                <span>View All</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
+              {canCollectFee && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('finance-payments')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
+                >
+                  <span>View All</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -286,14 +292,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <h3 className="font-display text-base font-semibold text-slate-900">Recent School Expenses</h3>
                 <p className="text-xs text-slate-500">Latest operational expenditure vouchers</p>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('expenses-manage')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
-              >
-                <span>View All</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
+              {canRecordExpense && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('expenses-manage')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
+                >
+                  <span>View All</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -412,21 +420,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <h3 className="font-display text-base font-semibold text-slate-900">Class Enrollment</h3>
               <p className="text-xs text-slate-500">Nursery through P7 streams</p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('classes-manage')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
-            >
-              <span>Classes</span>
-              <Receipt className="w-3.5 h-3.5" />
-            </button>
+            {canViewClasses && (
+              <button
+                type="button"
+                onClick={() => onNavigate('classes-manage')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
+              >
+                <span>Classes</span>
+                <Receipt className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <div className="divide-y divide-slate-100 max-h-[320px] overflow-y-auto">
             {data.class_enrollment.map((c) => (
               <div key={c.class_label} className="px-5 py-2.5 flex items-center justify-between text-sm">
                 <div>
                   <p className="font-medium text-slate-900">{c.class_label}</p>
-                  {isFinanceAuthorized && (
+                  {canSeeClassFees && (
                     <p className="font-mono text-xs text-slate-500 tabular-nums">
                       {formatUgx(c.termly_tuition_fee)} / term
                     </p>

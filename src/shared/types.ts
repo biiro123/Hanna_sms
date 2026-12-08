@@ -1,5 +1,192 @@
 export type UserRole = 'admin' | 'bursar' | 'teacher';
 
+export type PermissionKey =
+  | 'dashboard_finance'
+  | 'staff'
+  | 'classes'
+  | 'students'
+  | 'finance'
+  | 'expenses'
+  | 'reports_finance'
+  | 'reports_students'
+  | 'academics'
+  | 'report_cards'
+  | 'attendance_teachers'
+  | 'attendance_students'
+  | 'staff_payments'
+  | 'system_guide'
+  | 'users';
+
+export interface PermissionMeta {
+  key: PermissionKey;
+  label: string;
+  category: 'Dashboard & Finance' | 'School Operations' | 'Academics & Attendance' | 'Reports & System';
+  description: string;
+}
+
+export const PERMISSION_METADATA: PermissionMeta[] = [
+  {
+    key: 'dashboard_finance',
+    label: 'Dashboard Finance Totals & Ledger',
+    category: 'Dashboard & Finance',
+    description: 'View Fee Collections, Expenses, Net Balance & Recent Receipts on Dashboard',
+  },
+  {
+    key: 'finance',
+    label: 'Tuition & Fee Collection',
+    category: 'Dashboard & Finance',
+    description: 'Academic year, fee setup, collect tuition payments, payment list & debtors',
+  },
+  {
+    key: 'expenses',
+    label: 'School Expenses',
+    category: 'Dashboard & Finance',
+    description: 'Record & manage school expenses and daily/term/annual expense reports',
+  },
+  {
+    key: 'staff_payments',
+    label: 'Staff Payments & Salary Demands',
+    category: 'Dashboard & Finance',
+    description: 'Pay staff salaries/allowances, track demands & print staff payment receipts',
+  },
+  {
+    key: 'reports_finance',
+    label: 'Finance Reports',
+    category: 'Dashboard & Finance',
+    description: 'Daily collection, term/annual reports, student statements, profit & loss',
+  },
+  {
+    key: 'students',
+    label: 'Students (Register & Manage)',
+    category: 'School Operations',
+    description: 'Register students, update records, view profiles & print Student ID Cards',
+  },
+  {
+    key: 'staff',
+    label: 'Staff Directory',
+    category: 'School Operations',
+    description: 'View staff profiles, qualifications & Staff ID Cards',
+  },
+  {
+    key: 'classes',
+    label: 'Classes & Class Lists',
+    category: 'School Operations',
+    description: 'Manage class streams and view printable class rosters',
+  },
+  {
+    key: 'academics',
+    label: 'Academics & Marks',
+    category: 'Academics & Attendance',
+    description: 'Subjects, mark entry, mark lists (P7 & Others), promote students & export',
+  },
+  {
+    key: 'report_cards',
+    label: 'End-of-Term Report Cards (40/60)',
+    category: 'Academics & Attendance',
+    description: 'Edit 40% Mid / 60% End marks, teacher remarks & export PDF report cards',
+  },
+  {
+    key: 'attendance_teachers',
+    label: 'Teachers Attendance (Auto Time)',
+    category: 'Academics & Attendance',
+    description: 'Clock arrival & departure times automatically and view staff register',
+  },
+  {
+    key: 'attendance_students',
+    label: 'Students Class Attendance',
+    category: 'Academics & Attendance',
+    description: 'Mark daily pupil roll call by class (Present, Absent, Late, Excused)',
+  },
+  {
+    key: 'reports_students',
+    label: 'Student List Report',
+    category: 'Reports & System',
+    description: 'Filter and export printable enrolled student lists',
+  },
+  {
+    key: 'system_guide',
+    label: 'System Guide & PDF',
+    category: 'Reports & System',
+    description: 'Access the sidebar System Guide, full PDF manual & offline bundle',
+  },
+  {
+    key: 'users',
+    label: 'Users & Audit Logs',
+    category: 'Reports & System',
+    description: 'Create staff logins, assign module permissions & view security audit logs',
+  },
+];
+
+export const ALL_PERMISSION_KEYS: PermissionKey[] = PERMISSION_METADATA.map((p) => p.key);
+
+export function getDefaultPermissionsForRole(role: UserRole): PermissionKey[] {
+  if (role === 'admin') {
+    return [...ALL_PERMISSION_KEYS];
+  }
+  if (role === 'bursar') {
+    return [
+      'dashboard_finance',
+      'staff',
+      'classes',
+      'students',
+      'finance',
+      'expenses',
+      'reports_finance',
+      'reports_students',
+      'report_cards',
+      'attendance_teachers',
+      'staff_payments',
+      'system_guide',
+    ];
+  }
+  return [
+    'staff',
+    'classes',
+    'students',
+    'reports_students',
+    'academics',
+    'report_cards',
+    'attendance_teachers',
+    'attendance_students',
+    'system_guide',
+  ];
+}
+
+export function normalizePermissions(raw: unknown, role: UserRole): PermissionKey[] {
+  const validSet = new Set<string>(ALL_PERMISSION_KEYS);
+  if (Array.isArray(raw)) {
+    const filtered = raw.filter((item): item is PermissionKey => typeof item === 'string' && validSet.has(item));
+    if (role === 'admin' && !filtered.includes('users')) {
+      filtered.push('users');
+    }
+    return Array.from(new Set(filtered));
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter((item): item is PermissionKey => typeof item === 'string' && validSet.has(item));
+        if (role === 'admin' && !filtered.includes('users')) {
+          filtered.push('users');
+        }
+        return Array.from(new Set(filtered));
+      }
+    } catch {
+      // fallback to default preset
+    }
+  }
+  return getDefaultPermissionsForRole(role);
+}
+
+export function hasPermission(user: AuthUser | null | undefined, key: PermissionKey): boolean {
+  if (!user) return false;
+  if (user.role === 'admin' && key === 'users') return true;
+  if (Array.isArray(user.permissions)) {
+    return user.permissions.includes(key);
+  }
+  return getDefaultPermissionsForRole(user.role).includes(key);
+}
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -7,6 +194,7 @@ export interface AuthUser {
   role: UserRole;
   assigned_class: string | null;
   status: 'Active' | 'Inactive';
+  permissions?: PermissionKey[];
 }
 
 export interface StaffMember {

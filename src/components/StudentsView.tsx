@@ -13,7 +13,14 @@ import {
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type { AcademicMark, AuthUser, FinancePayment, SchoolClass, Student } from '../shared/types.ts';
+import {
+  hasPermission,
+  type AcademicMark,
+  type AuthUser,
+  type FinancePayment,
+  type SchoolClass,
+  type Student,
+} from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -119,8 +126,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [passportPhoto, setPassportPhoto] = useState<string | null>(null);
   const [status, setStatus] = useState<'Active' | 'Inactive'>('Active');
 
-  const isFinanceAuthorized = user.role === 'admin' || user.role === 'bursar';
-  const canEdit = user.role === 'admin' || user.role === 'bursar';
+  const isFinanceAuthorized = hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
+  const canEdit = hasPermission(user, 'students');
   const canDelete = user.role === 'admin';
 
   const loadData = useCallback(async () => {
@@ -299,7 +306,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Register Student</span>
@@ -666,7 +673,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setModalOpen(false)}

@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import type { AuthUser, UserRole } from '../src/shared/types.ts';
+import { getDb } from './db.ts';
+import {
+  hasPermission,
+  normalizePermissions,
+  type AuthUser,
+  type PermissionKey,
+  type UserRole,
+} from '../src/shared/types.ts';
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
@@ -96,12 +103,49 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     return;
   }
   const token = authHeader.slice(7).trim();
-  const user = verifyAuthToken(token);
-  if (!user) {
+  const tokenUser = verifyAuthToken(token);
+  if (!tokenUser) {
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;
   }
-  req.authUser = user;
+
+  if (tokenUser.id > 0) {
+    const db = getDb();
+    const row = db
+      .prepare('SELECT id, username, full_name, role, assigned_class, permissions, status FROM users WHERE id = ?')
+      .get(tokenUser.id) as
+      | {
+          id: number;
+          username: string;
+          full_name: string;
+          role: UserRole;
+          assigned_class: string | null;
+          permissions: string | null;
+          status: 'Active' | 'Inactive';
+        }
+      | undefined;
+
+    if (!row || row.status !== 'Active') {
+      res.status(403).json({ error: 'This account is inactive or no longer exists.' });
+      return;
+    }
+
+    req.authUser = {
+      id: row.id,
+      username: row.username,
+      full_name: row.full_name,
+      role: row.role,
+      assigned_class: row.assigned_class,
+      status: row.status,
+      permissions: normalizePermissions(row.permissions, row.role),
+    };
+  } else {
+    req.authUser = {
+      ...tokenUser,
+      permissions: normalizePermissions(tokenUser.permissions, tokenUser.role),
+    };
+  }
+
   next();
 }
 
@@ -114,6 +158,24 @@ export function requireRole(allowedRoles: UserRole[]) {
     if (!allowedRoles.includes(req.authUser.role)) {
       res.status(403).json({
         error: `Access restricted. ${req.authUser.role.toUpperCase()} role is not permitted to perform this action.`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+export function requirePermission(required: PermissionKey | PermissionKey[]) {
+  const keys = Array.isArray(required) ? required : [required];
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const allowed = keys.some((k) => hasPermission(req.authUser, k));
+    if (!allowed) {
+      res.status(403).json({
+        error: 'Access denied. Administrator has not assigned this module permission to your account.',
       });
       return;
     }
