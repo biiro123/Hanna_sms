@@ -439,8 +439,44 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
     }
   };
 
+  const mediaList = schoolInfo?.media ?? [];
+  const getLiveMediaUrl = (slotKey: string, fallback: string): string => {
+    const found = mediaList.find((m) => m.slot_key === slotKey);
+    return found?.file_url || fallback;
+  };
+
+  const FEATURED_HIDDEN_SLOTS = new Set(['bg2', 'hanna', 'pup', 'staff_avatar', 'student_avatar']);
+  const liveGalleryAssets: GalleryAsset[] =
+    mediaList.length > 0
+      ? mediaList
+          .filter((m) => m.folder === 'root' && (m.is_custom === 1 || !FEATURED_HIDDEN_SLOTS.has(m.slot_key)))
+          .map((m) => ({
+            id: m.slot_key,
+            src: m.file_url,
+            title: m.title,
+            caption: m.caption,
+            category: m.category,
+            folderPath: `assets/images/${m.filename}`,
+            featured: m.slot_key === 'bg1',
+          }))
+      : GALLERY_ASSETS;
+
   const filteredGallery =
-    galleryFilter === 'All' ? GALLERY_ASSETS : GALLERY_ASSETS.filter((item) => item.category === galleryFilter);
+    galleryFilter === 'All'
+      ? liveGalleryAssets
+      : liveGalleryAssets.filter((item) => item.category === galleryFilter);
+
+  const buildFolderFiles = (folderKey: MediaFolderKey) => {
+    const base = FOLDER_CONTENTS[folderKey];
+    if (mediaList.length === 0) return base.files;
+    const liveFolderItems = mediaList.filter((m) => m.folder === folderKey);
+    if (liveFolderItems.length === 0) return base.files;
+    return liveFolderItems.map((m) => ({
+      name: m.filename,
+      preview: m.file_url,
+      note: m.title,
+    }));
+  };
 
   const navItems: Array<{ id: PublicPageId; label: string }> = [
     { id: 'home', label: 'Home' },
@@ -584,7 +620,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <div className="lg:col-span-6">
                     <div className="overflow-hidden rounded-2xl border-2 border-white/20 bg-slate-900/20 shadow-xl aspect-16/10">
                       <img
-                        src="/assets/images/bg1.jpg"
+                        src={getLiveMediaUrl('bg1', '/assets/images/bg1.jpg')}
                         alt="Hanna Islamic Primary School Campus Compound in Butaleja"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -651,7 +687,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <div className="lg:col-span-2 rounded-2xl border border-blue-200 bg-white overflow-hidden grid grid-cols-1 md:grid-cols-2 shadow-xs">
                     <div className="aspect-4/3 md:aspect-auto bg-slate-100">
                       <img
-                        src="/assets/images/pupils.jpg"
+                        src={getLiveMediaUrl('pupils', '/assets/images/pupils.jpg')}
                         alt="Hanna Islamic Primary School pupils in uniform"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -778,7 +814,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <div className="lg:col-span-6">
                   <div className="overflow-hidden rounded-2xl border-2 border-emerald-200 bg-white shadow-md">
                     <img
-                      src="/assets/images/fees_2027_poster.svg"
+                      src={getLiveMediaUrl('fees2027', '/assets/images/fees_2027_poster.svg')}
                       alt="Hanna Islamic Primary School Official 2027 Fees Structure Flyer"
                       className="w-full h-auto object-contain"
                     />
@@ -938,7 +974,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <article className="rounded-2xl border border-emerald-200 bg-white overflow-hidden flex flex-col shadow-xs">
                   <div className="aspect-4/3 bg-slate-100">
                     <img
-                      src="/assets/images/pupils.jpg"
+                      src={getLiveMediaUrl('pupils', '/assets/images/pupils.jpg')}
                       alt="Upper Primary UNEB Scholars"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -960,7 +996,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <article className="rounded-2xl border border-blue-200 bg-white overflow-hidden flex flex-col shadow-xs">
                   <div className="aspect-4/3 bg-slate-50">
                     <img
-                      src="/assets/images/mosque.svg"
+                      src={getLiveMediaUrl('mosque', '/assets/images/mosque.svg')}
                       alt="Hanna Islamic School Masjid and Quran Studies"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -982,7 +1018,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <article className="rounded-2xl border border-teal-200 bg-white overflow-hidden flex flex-col shadow-xs">
                   <div className="aspect-4/3 bg-slate-100">
                     <img
-                      src="/assets/images/play.jpg"
+                      src={getLiveMediaUrl('play', '/assets/images/play.jpg')}
                       alt="Pupils playing football on the campus field"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -1081,7 +1117,9 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       alt={item.title}
                       referrerPolicy="no-referrer"
                       className={`w-full h-full group-hover:scale-[1.02] transition-transform duration-300 ${
-                        item.id === 'fees2027' || item.id === 'logo'
+                        item.id === 'fees2027' ||
+                        item.id === 'logo' ||
+                        item.src.toLowerCase().includes('.svg')
                           ? 'object-contain bg-white p-2'
                           : 'object-cover'
                       }`}
@@ -1161,7 +1199,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       </button>
                     </>
                   )}
-                  {FOLDER_CONTENTS[selectedMediaFolder].files.map((file) => (
+                  {buildFolderFiles(selectedMediaFolder).map((file) => (
                     <button
                       key={file.name}
                       type="button"
@@ -1183,7 +1221,9 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                           alt={file.name}
                           referrerPolicy="no-referrer"
                           className={`w-full h-full ${
-                            file.name === 'fees_2027_poster.svg' || file.name === 'logo.png'
+                            file.name === 'fees_2027_poster.svg' ||
+                            file.name === 'logo.png' ||
+                            file.name.toLowerCase().endsWith('.svg')
                               ? 'object-contain p-1'
                               : 'object-cover'
                           }`}

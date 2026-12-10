@@ -614,6 +614,20 @@ export interface PublicClassOption {
   boarding_tuition_fee: number;
 }
 
+export interface WebsiteMediaItem {
+  id: number;
+  slot_key: string;
+  folder: 'root' | 'staff' | 'students';
+  filename: string;
+  default_url: string;
+  file_url: string;
+  title: string;
+  caption: string;
+  category: 'Campus' | 'Pupils' | 'Classrooms' | 'Sports & Masjid';
+  is_custom: number;
+  updated_at: string;
+}
+
 export interface PublicSchoolInfo {
   school: {
     name: string;
@@ -633,6 +647,7 @@ export interface PublicSchoolInfo {
     ple_div1_count: number;
   };
   classes: PublicClassOption[];
+  media?: WebsiteMediaItem[];
 }
 
 export interface PublicAdmissionResult {

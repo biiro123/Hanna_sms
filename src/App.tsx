@@ -18,6 +18,7 @@ import { StaffPaymentsView, type StaffPaymentMode } from './components/StaffPaym
 import { StaffView } from './components/StaffView.tsx';
 import { StudentsView } from './components/StudentsView.tsx';
 import { SystemGuideView } from './components/SystemGuideView.tsx';
+import { WebsiteMediaView } from './components/WebsiteMediaView.tsx';
 import { apiFetch, setAuthToken } from './lib/api.ts';
 import { hasPermission, type AuthUser } from './shared/types.ts';
 
@@ -174,6 +175,7 @@ export default function App() {
     safeModule = 'dashboard';
   else if (activeModule === 'attendance-students' && !hasPermission(user, 'attendance_students'))
     safeModule = 'dashboard';
+  else if (activeModule === 'users-media' && !isAdmin) safeModule = 'dashboard';
   else if (activeModule.startsWith('users-') && !canUsers) safeModule = 'dashboard';
   else if (activeModule === 'chat' && !canChat) safeModule = 'dashboard';
   else if (activeModule === 'system-guide' && !canSystemGuide) safeModule = 'dashboard';
@@ -340,6 +342,8 @@ export default function App() {
           }}
         />
       )}
+
+      {safeModule === 'users-media' && isAdmin && <WebsiteMediaView />}
 
       {safeModule === 'chat' && canChat && <OnlineChatPanel mode="staff" user={user} />}
 

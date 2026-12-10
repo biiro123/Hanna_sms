@@ -75,6 +75,7 @@ export type SidebarPageId =
   | 'users-add'
   | 'users-manage'
   | 'users-logs'
+  | 'users-media'
   | 'chat'
   | 'system-guide';
 
@@ -221,6 +222,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'users-add', label: 'Add User' },
       { id: 'users-manage', label: 'Manage Users' },
       { id: 'users-logs', label: 'Audit Logs' },
+      { id: 'users-media', label: 'Website Images', adminOnly: true },
     ],
   },
 ];

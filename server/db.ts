@@ -377,9 +377,24 @@ function initSchema(db: DatabaseSync): void {
       executed_by TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS website_media (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slot_key TEXT NOT NULL UNIQUE,
+      folder TEXT NOT NULL DEFAULT 'root' CHECK (folder IN ('root', 'staff', 'students')),
+      filename TEXT NOT NULL,
+      default_url TEXT NOT NULL,
+      file_url TEXT NOT NULL,
+      title TEXT NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Campus' CHECK (category IN ('Campus', 'Pupils', 'Classrooms', 'Sports & Masjid')),
+      is_custom INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   seedSetupTablesIfEmpty(db);
+  seedWebsiteMediaIfEmpty(db);
 }
 
 function seedSetupTablesIfEmpty(db: DatabaseSync): void {
@@ -1198,5 +1213,39 @@ function ensure2027FeesStructure(db: DatabaseSync): void {
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+}
+
+function seedWebsiteMediaIfEmpty(db: DatabaseSync): void {
+  const count = (db.prepare('SELECT COUNT(*) AS count FROM website_media').get() as { count: number }).count;
+  if (count > 0) return;
+
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO website_media
+     (slot_key, folder, filename, default_url, file_url, title, caption, category, is_custom)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
+  );
+
+  const defaults: Array<
+    [string, 'root' | 'staff' | 'students', string, string, string, string, 'Campus' | 'Pupils' | 'Classrooms' | 'Sports & Masjid']
+  > = [
+    ['bg1', 'root', 'bg1.jpg', '/assets/images/bg1.jpg', 'Main Campus Courtyard & Classroom Blocks', 'Tidy brick classroom blocks, walkways, and tropical shade trees in Butaleja.', 'Campus'],
+    ['pupils', 'root', 'pupils.jpg', '/assets/images/pupils.jpg', 'Learners in Official Green Islamic Uniform', 'Boys and girls together on the school lawn in crisp green uniforms and hijabs.', 'Pupils'],
+    ['g2', 'root', 'g2.jpg', '/assets/images/g2.jpg', 'Bright Tiled Classroom Environment', 'Well-lit ceramic-tiled classroom interior with wooden desks and chalkboard.', 'Classrooms'],
+    ['play', 'root', 'play.jpg', '/assets/images/play.jpg', 'Sports Pitch & Co-Curricular Football', 'Afternoon physical education and football matches on the main green pitch.', 'Sports & Masjid'],
+    ['mosque', 'root', 'mosque.svg', '/assets/images/mosque.svg', 'Campus Masjid & Quran Memorization Hall', 'Dedicated prayer and Tahfiz space nurturing spiritual values daily.', 'Sports & Masjid'],
+    ['post', 'root', 'post.svg', '/assets/images/post.svg', 'School Entrance Signpost · Butaleja', 'Welcoming main campus gate bearing motto "With Kuran We Live".', 'Campus'],
+    ['g1', 'root', 'g1.jpg', '/assets/images/g1.jpg', 'Morning Assembly & Cohort Life', 'Upper and lower primary learners gathered before morning lessons.', 'Pupils'],
+    ['fees2027', 'root', 'fees_2027_poster.svg', '/assets/images/fees_2027_poster.svg', '2027 Official Fees Structure & Admissions Poster', 'Nursery, Tahfiz to P.7 Day & Boarding fee schedule — zero school requirements, exam, test, or development fees.', 'Campus'],
+    ['logo', 'root', 'logo.png', '/assets/images/logo.png', 'Official Institutional Crest', 'Hanna Islamic Primary School emblem with Quran stand, crescent, and motto ribbon.', 'Campus'],
+    ['bg2', 'root', 'bg2.jpg', '/assets/images/bg2.jpg', 'Campus Open Field & Playgrounds', 'Spacious school compound and greenery along Muhula Road, Nampologoma.', 'Campus'],
+    ['hanna', 'root', 'hanna.jpg', '/assets/images/hanna.jpg', 'Main Classroom Block Panorama', 'Full exterior view of the main teaching wing at Hanna Islamic Primary School.', 'Classrooms'],
+    ['pup', 'root', 'pup.jpg', '/assets/images/pup.jpg', 'Primary Learners Portrait', 'Pupils in clean school uniform ready for morning classes.', 'Pupils'],
+    ['staff_avatar', 'staff', 'staff_avatar.svg', '/assets/images/staff/staff_avatar.svg', 'Staff Portraits Subfolder', 'Default directory avatar for teaching and bursar staff assets.', 'Campus'],
+    ['student_avatar', 'students', 'student_avatar.svg', '/assets/images/students/student_avatar.svg', 'Students Passport Subfolder', 'Default directory avatar for registered pupil passport photos.', 'Pupils'],
+  ];
+
+  for (const [slotKey, folder, filename, url, title, caption, category] of defaults) {
+    insert.run(slotKey, folder, filename, url, url, title, caption, category);
   }
 }

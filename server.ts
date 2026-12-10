@@ -18,6 +18,14 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
   app.use('/api', createApiRouter());
 
+  // Serve live uploaded/replaced school images with priority before Vite or dist static bundles
+  const liveWebsiteMediaDir = path.resolve(process.cwd(), 'data', 'uploads', 'website_media');
+  fs.mkdirSync(liveWebsiteMediaDir, { recursive: true });
+  fs.mkdirSync(path.join(liveWebsiteMediaDir, 'staff'), { recursive: true });
+  fs.mkdirSync(path.join(liveWebsiteMediaDir, 'students'), { recursive: true });
+  app.use('/assets/images', express.static(liveWebsiteMediaDir, { maxAge: 0 }));
+  app.use('/assets/images', express.static(path.resolve(process.cwd(), 'public', 'assets', 'images'), { maxAge: 0 }));
+
   // Attach real-time WebSocket server for Staff & Parent chat on /ws/chat
   attachChatWebSocketServer(httpServer);
 

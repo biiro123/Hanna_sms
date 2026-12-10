@@ -355,6 +355,14 @@ export function createApiRouter(): Router {
       )
       .all();
 
+    const media = db
+      .prepare(
+        `SELECT id, slot_key, folder, filename, default_url, file_url, title, caption, category, is_custom, updated_at
+         FROM website_media
+         ORDER BY id ASC`
+      )
+      .all();
+
     res.json({
       school: {
         name: 'Hanna Islamic Primary School',
@@ -374,6 +382,7 @@ export function createApiRouter(): Router {
         ple_div1_count: p7Div1Count,
       },
       classes,
+      media,
     });
   });
 
@@ -5113,6 +5122,242 @@ export function createApiRouter(): Router {
     db.prepare('DELETE FROM chat_messages WHERE id = ?').run(id);
     broadcastChatDelete(existing.id, existing.room_id);
     res.json({ ok: true });
+  });
+
+  // ---------------- ADMIN WEBSITE MEDIA & IMAGES MANAGER ----------------
+
+  const parseMediaImageBase64 = (
+    dataBase64: string
+  ): { ext: string; buffer: Buffer } | { error: string } => {
+    const match = /^data:image\/(jpeg|jpg|png|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/.exec(
+      dataBase64.trim()
+    );
+    if (!match) {
+      return { error: 'Only JPEG, PNG, WebP, or SVG images are supported.' };
+    }
+    const rawExt = match[1].toLowerCase();
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt === 'svg+xml' ? 'svg' : rawExt;
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length > 5 * 1024 * 1024) {
+      return { error: 'Image must be smaller than 5 MB.' };
+    }
+    return { ext, buffer };
+  };
+
+  const writeWebsiteMediaFile = (
+    folder: 'root' | 'staff' | 'students',
+    filename: string,
+    buffer: Buffer
+  ): string => {
+    const safeName = path.basename(filename);
+    const sub = folder === 'staff' ? 'staff' : folder === 'students' ? 'students' : '';
+    const liveDir = sub
+      ? path.join(UPLOADS_ROOT, 'website_media', sub)
+      : path.join(UPLOADS_ROOT, 'website_media');
+    fs.mkdirSync(liveDir, { recursive: true });
+    fs.writeFileSync(path.join(liveDir, safeName), buffer);
+
+    try {
+      const publicDir = sub
+        ? path.resolve(process.cwd(), 'public', 'assets', 'images', sub)
+        : path.resolve(process.cwd(), 'public', 'assets', 'images');
+      fs.mkdirSync(publicDir, { recursive: true });
+      fs.writeFileSync(path.join(publicDir, safeName), buffer);
+    } catch {
+      // Ignore if public folder is read-only in some environments; liveDir always serves
+    }
+
+    const relUrl = sub ? `/assets/images/${sub}/${safeName}` : `/assets/images/${safeName}`;
+    return `${relUrl}?v=${Date.now()}`;
+  };
+
+  router.get('/website-media', requireAuth, requireRole(['admin']), (_req, res) => {
+    const media = db.prepare('SELECT * FROM website_media ORDER BY id ASC').all();
+    res.json({ media });
+  });
+
+  router.post('/website-media/replace', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const { slot_key, dataBase64, title, caption, category } = req.body ?? {};
+    const cleanSlot = typeof slot_key === 'string' ? slot_key.trim() : '';
+    if (!cleanSlot) {
+      res.status(400).json({ error: 'Target image slot_key is required.' });
+      return;
+    }
+
+    const existing = db.prepare('SELECT * FROM website_media WHERE slot_key = ?').get(cleanSlot) as
+      | {
+          id: number;
+          slot_key: string;
+          folder: 'root' | 'staff' | 'students';
+          filename: string;
+          default_url: string;
+          file_url: string;
+          title: string;
+          caption: string;
+          category: 'Campus' | 'Pupils' | 'Classrooms' | 'Sports & Masjid';
+          is_custom: number;
+        }
+      | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Website image slot not found.' });
+      return;
+    }
+
+    let nextFilename = existing.filename;
+    let nextUrl = existing.file_url;
+
+    if (typeof dataBase64 === 'string' && dataBase64.trim().length > 0) {
+      const parsed = parseMediaImageBase64(dataBase64);
+      if ('error' in parsed) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const cleanDefaultUrl = existing.default_url.split('?')[0];
+      const baseWithoutExt = existing.slot_key.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const originalExt = path.extname(cleanDefaultUrl).replace('.', '').toLowerCase();
+      nextFilename =
+        originalExt === parsed.ext
+          ? path.basename(cleanDefaultUrl)
+          : `${baseWithoutExt}_live.${parsed.ext}`;
+      nextUrl = writeWebsiteMediaFile(existing.folder, nextFilename, parsed.buffer);
+    }
+
+    const nextTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : existing.title;
+    const nextCaption = typeof caption === 'string' ? caption.trim().slice(0, 260) : existing.caption;
+    const validCategories = ['Campus', 'Pupils', 'Classrooms', 'Sports & Masjid'];
+    const nextCategory =
+      typeof category === 'string' && validCategories.includes(category) ? category : existing.category;
+
+    db.prepare(
+      `UPDATE website_media
+       SET filename = ?, file_url = ?, title = ?, caption = ?, category = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(nextFilename, nextUrl, nextTitle, nextCaption, nextCategory, existing.id);
+
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'UPDATE_WEBSITE_MEDIA',
+      module: 'users',
+      target_id: String(existing.id),
+      details: `Updated live website image "${existing.slot_key}" -> ${nextFilename}`,
+      ip_address: getClientIp(req),
+    });
+
+    const updated = db.prepare('SELECT * FROM website_media WHERE id = ?').get(existing.id);
+    res.json({ item: updated, message: `Updated ${existing.title} live on the school website.` });
+  });
+
+  router.post('/website-media/add', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const { folder, title, caption, category, filename, dataBase64 } = req.body ?? {};
+    if (typeof dataBase64 !== 'string' || !dataBase64.trim()) {
+      res.status(400).json({ error: 'Please select an image file to upload.' });
+      return;
+    }
+    const parsed = parseMediaImageBase64(dataBase64);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    const safeFolder: 'root' | 'staff' | 'students' =
+      folder === 'staff' || folder === 'students' ? folder : 'root';
+    const validCategories = ['Campus', 'Pupils', 'Classrooms', 'Sports & Masjid'];
+    const safeCategory =
+      typeof category === 'string' && validCategories.includes(category) ? category : 'Campus';
+
+    const cleanTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : 'Campus Photo';
+    const cleanCaption = typeof caption === 'string' ? caption.trim().slice(0, 260) : 'Uploaded to school gallery.';
+    const rawName = typeof filename === 'string' && filename.trim()
+      ? filename.trim().replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase().slice(0, 40)
+      : 'gallery';
+    const suffix = `${Date.now().toString(36)}`;
+    const targetFile = `${rawName || 'photo'}_${suffix}.${parsed.ext}`;
+    const slotKey = `custom_${suffix}_${crypto.randomInt(100, 999)}`;
+    const liveUrl = writeWebsiteMediaFile(safeFolder, targetFile, parsed.buffer);
+
+    const ins = db
+      .prepare(
+        `INSERT INTO website_media (slot_key, folder, filename, default_url, file_url, title, caption, category, is_custom)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
+      )
+      .run(slotKey, safeFolder, targetFile, liveUrl, liveUrl, cleanTitle, cleanCaption, safeCategory);
+
+    const createdId = Number(ins.lastInsertRowid);
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'ADD_WEBSITE_MEDIA',
+      module: 'users',
+      target_id: String(createdId),
+      details: `Added live website image "${targetFile}" into ${safeFolder}`,
+      ip_address: getClientIp(req),
+    });
+
+    const created = db.prepare('SELECT * FROM website_media WHERE id = ?').get(createdId);
+    res.status(201).json({ item: created, message: `"${targetFile}" added and published live.` });
+  });
+
+  router.post('/website-media/:id/reset', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM website_media WHERE id = ?').get(id) as
+      | { id: number; slot_key: string; folder: 'root' | 'staff' | 'students'; filename: string; default_url: string; is_custom: number }
+      | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Media item not found.' });
+      return;
+    }
+
+    const sub = existing.folder === 'staff' ? 'staff' : existing.folder === 'students' ? 'students' : '';
+    const liveFile = sub
+      ? path.join(UPLOADS_ROOT, 'website_media', sub, path.basename(existing.filename))
+      : path.join(UPLOADS_ROOT, 'website_media', path.basename(existing.filename));
+    if (fs.existsSync(liveFile)) {
+      fs.unlinkSync(liveFile);
+    }
+
+    const defaultFilename = path.basename(existing.default_url);
+    db.prepare(
+      `UPDATE website_media
+       SET filename = ?, file_url = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(defaultFilename, existing.default_url, existing.id);
+
+    const updated = db.prepare('SELECT * FROM website_media WHERE id = ?').get(existing.id);
+    res.json({ item: updated, message: 'Restored original bundled image.' });
+  });
+
+  router.delete('/website-media/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM website_media WHERE id = ?').get(id) as
+      | { id: number; folder: 'root' | 'staff' | 'students'; filename: string; is_custom: number }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Media item not found.' });
+      return;
+    }
+    if (existing.is_custom !== 1) {
+      res.status(400).json({ error: 'Built-in website image slots cannot be deleted; use Replace Image or Reset.' });
+      return;
+    }
+
+    const sub = existing.folder === 'staff' ? 'staff' : existing.folder === 'students' ? 'students' : '';
+    for (const baseRoot of [
+      path.join(UPLOADS_ROOT, 'website_media'),
+      path.resolve(process.cwd(), 'public', 'assets', 'images'),
+    ]) {
+      const target = sub ? path.join(baseRoot, sub, path.basename(existing.filename)) : path.join(baseRoot, path.basename(existing.filename));
+      if (fs.existsSync(target)) {
+        try { fs.unlinkSync(target); } catch { /* ignore */ }
+      }
+    }
+
+    db.prepare('DELETE FROM website_media WHERE id = ?').run(existing.id);
+    res.json({ ok: true, message: 'Custom gallery photo removed.' });
   });
 
   return router;
