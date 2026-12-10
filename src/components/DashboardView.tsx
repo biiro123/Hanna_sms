@@ -9,7 +9,12 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import { hasPermission, type AuthUser, type DashboardSummary } from '../shared/types.ts';
+import {
+  getAccountNameForCategory,
+  hasPermission,
+  type AuthUser,
+  type DashboardSummary,
+} from '../shared/types.ts';
 import type { ModuleId } from './AppShell.tsx';
 
 interface DashboardViewProps {
@@ -90,7 +95,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               : 'Academic & Class Overview'}
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Term 2, 2026 · Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda
+            Term 1, 2027 · Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda
           </p>
         </div>
 
@@ -140,52 +145,106 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* KPI Summary Cards */}
       {canSeeDashboardFinance ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <p className="text-xs font-medium text-slate-500">Total Active Students</p>
-            <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-              {data.total_active_students}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
-              {data.cleared_students_count} cleared · {data.pending_students_count} pending
-            </p>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Total Active Students</p>
+              <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                {data.total_active_students}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
+                {data.cleared_students_count} cleared · {data.pending_students_count} pending
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Total Active Staff</p>
+              <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                {data.total_staff}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500">Teaching &amp; Support</p>
+            </div>
+
+            <div className="rounded-xl border border-blue-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Expected Money From Fees</p>
+              <p className="mt-2 font-mono text-lg font-semibold text-[#0B63CE] tabular-nums">
+                {formatUgx(data.total_expected_fees ?? 0)}
+              </p>
+              <p className="mt-1.5 text-xs text-amber-700 tabular-nums">
+                Outstanding: {formatUgx(data.total_outstanding_fees ?? 0)}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-emerald-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Grand Total Revenues Collected</p>
+              <p className="mt-2 font-mono text-lg font-semibold text-emerald-700 tabular-nums">
+                {formatUgx(data.grand_total_revenue ?? data.total_fees_collected)}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500">All Bursary accounts combined</p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Total Expenses</p>
+              <p className="mt-2 font-mono text-lg font-semibold text-amber-700 tabular-nums">
+                {formatUgx(data.total_expenses)}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500">Operational outlays</p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Net Balance</p>
+              <p
+                className={`mt-2 font-mono text-lg font-semibold tabular-nums ${
+                  (data.net_balance ?? 0) >= 0 ? 'text-blue-700' : 'text-red-700'
+                }`}
+              >
+                {formatUgx(data.net_balance)}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500">Total revenue minus expenses</p>
+            </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <p className="text-xs font-medium text-slate-500">Total Active Staff</p>
-            <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-              {data.total_staff}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500">Teaching & Support</p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <p className="text-xs font-medium text-slate-500">Total Fees Collected</p>
-            <p className="mt-2 font-mono text-xl font-semibold text-emerald-700 tabular-nums">
-              {formatUgx(data.total_fees_collected)}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500">Term 2, 2026 receipts</p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <p className="text-xs font-medium text-slate-500">Total Expenses</p>
-            <p className="mt-2 font-mono text-xl font-semibold text-amber-700 tabular-nums">
-              {formatUgx(data.total_expenses)}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500">Operational outlays</p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <p className="text-xs font-medium text-slate-500">Net Balance</p>
-            <p
-              className={`mt-2 font-mono text-xl font-semibold tabular-nums ${
-                (data.net_balance ?? 0) >= 0 ? 'text-blue-700' : 'text-red-700'
-              }`}
-            >
-              {formatUgx(data.net_balance)}
-            </p>
-            <p className="mt-1.5 text-xs text-slate-500">Fees minus expenses</p>
-          </div>
+          {/* Bursary Revenue by Account */}
+          {data.revenue_by_category && data.revenue_by_category.length > 0 && (
+            <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900">Bursary Revenue by Account</h3>
+                  <p className="text-xs text-slate-500">
+                    Each revenue stream counted separately across Tuition, Admission (UGX 20,000), Lunch, Uniform, Tests, and Other Income
+                  </p>
+                </div>
+                {canCollectFee && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('finance-payments')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap cursor-pointer"
+                  >
+                    <span>Open Bursary Ledger</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {data.revenue_by_category.map((acct) => (
+                  <div
+                    key={acct.category}
+                    className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{acct.account_name}</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {acct.category} &middot; {acct.tx_count} receipt{acct.tx_count === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                    <p className="font-mono text-sm font-bold text-emerald-700 tabular-nums shrink-0">
+                      {formatUgx(acct.total)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -202,7 +261,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
               {data.total_staff}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500">Teachers & Administration</p>
+            <p className="mt-1.5 text-xs text-slate-500">Teachers &amp; Administration</p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -210,7 +269,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="mt-2 font-mono text-2xl font-semibold text-blue-700 tabular-nums">
               {data.p7_candidates_count}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500">P7 Blue & P7 Red</p>
+            <p className="mt-1.5 text-xs text-slate-500">P7 Blue &amp; P7 Red</p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -231,7 +290,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
               <div>
                 <h3 className="font-display text-base font-semibold text-slate-900">Recent Fee Payments</h3>
-                <p className="text-xs text-slate-500">Latest student tuition receipts in UGX</p>
+                <p className="text-xs text-slate-500">Latest Bursary account receipts in UGX</p>
               </div>
               {canCollectFee && (
                 <button
@@ -249,7 +308,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
                     <th className="py-2.5 px-4">Receipt</th>
-                    <th className="py-2.5 px-4">Student</th>
+                    <th className="py-2.5 px-4">Student &amp; Account</th>
                     <th className="py-2.5 px-4">Method</th>
                     <th className="py-2.5 px-4 text-right">Amount</th>
                   </tr>
@@ -269,7 +328,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </td>
                         <td className="py-2.5 px-4">
                           <p className="font-medium text-slate-900">{p.student_name}</p>
-                          <p className="text-xs text-slate-500">{p.class_label} · {p.payment_date}</p>
+                          <p className="text-xs text-slate-500">
+                            {p.class_label} · {p.account_name || getAccountNameForCategory(p.payment_category)} · {p.payment_date}
+                          </p>
                         </td>
                         <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
                           {p.payment_method}

@@ -467,8 +467,27 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         subtitle="Select a role preset and customize exact modules and dashboard sections this user can see."
         maxWidthClass="max-w-2xl"
         onClose={() => setModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="create-user-form"
+              disabled={saving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Creating...' : 'Create Account'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleCreateUser} className="space-y-4">
+        <form id="create-user-form" onSubmit={handleCreateUser} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -609,22 +628,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             </div>
           </div>
 
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Creating...' : 'Create Account'}
-            </button>
-          </div>
         </form>
       </Modal>
 
@@ -635,8 +638,27 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         subtitle={`Username: ${permTarget?.username ?? ''} · Changes take effect immediately across sidebar, dashboard & API.`}
         maxWidthClass="max-w-2xl"
         onClose={() => setPermTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPermTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-permissions-form"
+              disabled={saving}
+              className="rounded-lg bg-[#16803C] px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Permissions'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSavePermissions} className="space-y-4">
+        <form id="edit-permissions-form" onSubmit={handleSavePermissions} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -733,22 +755,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             </div>
           </div>
 
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setPermTarget(null)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-[#16803C] px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Permissions'}
-            </button>
-          </div>
         </form>
       </Modal>
 
@@ -758,8 +764,27 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         title={`Reset Password — ${resetTarget?.full_name ?? ''}`}
         subtitle={`Username: ${resetTarget?.username ?? ''}`}
         onClose={() => setResetTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setResetTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="reset-password-form"
+              disabled={saving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Updating...' : 'Save New Password'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleResetPassword} className="space-y-4">
+        <form id="reset-password-form" onSubmit={handleResetPassword} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -774,22 +799,6 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               placeholder="Minimum 6 characters"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
             />
-          </div>
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setResetTarget(null)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Updating...' : 'Save New Password'}
-            </button>
           </div>
         </form>
       </Modal>

@@ -1,5 +1,5 @@
 import { formatUgx, numberToUgxWords, parseTermYear } from './grading.ts';
-import type { FinancePayment, StaffPayment } from './types.ts';
+import { getAccountNameForCategory, type FinancePayment, type StaffPayment } from './types.ts';
 
 function escPdf(text: string): string {
   return text
@@ -36,6 +36,8 @@ export function downloadReceiptPdf(
   totals: { termlyFee: number; totalPaid: number; balance: number }
 ): void {
   const { termLabel, yearLabel } = parseTermYear(receipt.term_year);
+  const categoryLabel = receipt.payment_category || 'Tuition Fees';
+  const accountLabel = receipt.account_name || getAccountNameForCategory(categoryLabel);
   const words = numberToUgxWords(receipt.amount_paid);
   const wordsLines = wrapText(`Amount in Words: ${words}`, 74);
 
@@ -98,7 +100,7 @@ export function downloadReceiptPdf(
   const cardX = 48;
   const cardW = 499;
   const cardTop = 785;
-  const cardBottom = 215;
+  const cardBottom = 195;
   const cardH = cardTop - cardBottom;
 
   // Outer card background & border
@@ -172,7 +174,7 @@ export function downloadReceiptPdf(
     rectBox(x, y, w, h, 0.975, 0.982, 0.99, 0.88, 0.91, 0.94);
     text(x + 9, y + 10, 9.5, 'F2', 0.12, 0.16, 0.22, `${label}:`);
     const labelOffset = Math.max(40, (label.length + 1) * 5.6 + 12);
-    text(x + labelOffset, y + 10, 9.5, 'F1', 0.15, 0.19, 0.25, val);
+    text(x + labelOffset, y + 10, 9.0, 'F1', 0.15, 0.19, 0.25, val);
   };
 
   // Row 1: Receipt No | Date
@@ -187,39 +189,43 @@ export function downloadReceiptPdf(
   drawFieldBox(innerX + (col3W + 10) * 2, 558, col3W, 28, 'Term', termLabel);
 
   // Row 3: Year | Full Name
-  const yearW = 165;
+  const yearW = 155;
   const nameW = innerW - yearW - 10;
   drawFieldBox(innerX, 522, yearW, 28, 'Year', yearLabel);
   drawFieldBox(innerX + yearW + 10, 522, nameW, 28, 'Full Name', receipt.student_name.toUpperCase());
 
+  // Row 4: Bursary Account & Category
+  drawFieldBox(innerX, 486, halfW, 28, 'Category', categoryLabel);
+  drawFieldBox(innerX + halfW + 10, 486, halfW, 28, 'Account', accountLabel);
+
   // Highlighted Amount Paid Box
-  rectBox(innerX, 464, innerW, 44, 0.91, 0.97, 0.93, 0.65, 0.86, 0.72);
-  centeredText(cx, 481, 13.5, 'F2', 0.06, 0.45, 0.25, `Amount Paid: ${formatUgx(receipt.amount_paid)}`);
+  rectBox(innerX, 430, innerW, 44, 0.91, 0.97, 0.93, 0.65, 0.86, 0.72);
+  centeredText(cx, 447, 13.5, 'F2', 0.06, 0.45, 0.25, `Amount Paid: ${formatUgx(receipt.amount_paid)}`);
 
   // Amount in Words Warm Cream Box
-  const wordsBoxH = wordsLines.length > 1 ? 42 : 30;
-  const wordsBoxY = 464 - 12 - wordsBoxH;
+  const wordsBoxH = wordsLines.length > 1 ? 40 : 28;
+  const wordsBoxY = 430 - 10 - wordsBoxH;
   rectBox(innerX, wordsBoxY, innerW, wordsBoxH, 0.996, 0.968, 0.922, 0.95, 0.85, 0.7);
   wordsLines.forEach((line, idx) => {
-    const lineY = wordsBoxY + wordsBoxH - 18 - idx * 13;
+    const lineY = wordsBoxY + wordsBoxH - 17 - idx * 12;
     if (idx === 0) {
-      text(innerX + 10, lineY, 9.5, 'F2', 0.14, 0.16, 0.2, 'Amount in Words:');
-      text(innerX + 106, lineY, 9.5, 'F1', 0.18, 0.2, 0.25, line.replace(/^Amount in Words:\s*/, ''));
+      text(innerX + 10, lineY, 9.2, 'F2', 0.14, 0.16, 0.2, 'Amount in Words:');
+      text(innerX + 104, lineY, 9.2, 'F1', 0.18, 0.2, 0.25, line.replace(/^Amount in Words:\s*/, ''));
     } else {
-      text(innerX + 10, lineY, 9.5, 'F1', 0.18, 0.2, 0.25, line);
+      text(innerX + 10, lineY, 9.2, 'F1', 0.18, 0.2, 0.25, line);
     }
   });
 
   // Financial Summary 2x2 Grid
-  const gridRow1Y = wordsBoxY - 40;
+  const gridRow1Y = wordsBoxY - 38;
   const gridRow2Y = gridRow1Y - 36;
   drawFieldBox(innerX, gridRow1Y, halfW, 28, 'Total Fees', formatUgx(totals.termlyFee));
   drawFieldBox(innerX + halfW + 10, gridRow1Y, halfW, 28, 'Total Paid', formatUgx(totals.totalPaid));
   drawFieldBox(innerX, gridRow2Y, halfW, 28, 'Balance', formatUgx(totals.balance));
-  drawFieldBox(innerX + halfW + 10, gridRow2Y, halfW, 28, 'Payment Method', receipt.payment_method);
+  drawFieldBox(innerX + halfW + 10, gridRow2Y, halfW, 28, 'Method', receipt.payment_method);
 
   // Signatures Row
-  const sigY = gridRow2Y - 46;
+  const sigY = gridRow2Y - 40;
   text(innerX, sigY, 9.5, 'F1', 0.25, 0.29, 0.35, 'Bursar Signature: ______________________');
   text(innerX + innerW - 195, sigY, 9.5, 'F1', 0.25, 0.29, 0.35, 'School Stamp: ______________________');
 

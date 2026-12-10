@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   CreditCard,
   Eye,
+  FileDown,
   FileText,
   Pencil,
   Plus,
@@ -9,9 +11,11 @@ import {
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
+import { downloadStaffIdCardPdf } from '../shared/idCardPdf.ts';
 import { hasPermission, type AuthUser, type StaffMember } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
@@ -84,6 +88,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -116,6 +121,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
 
   // ID Card Modal
   const [idCardStaff, setIdCardStaff] = useState<StaffMember | null>(null);
+  const [exportingIdPdf, setExportingIdPdf] = useState(false);
 
   const isAdmin = user.role === 'admin';
   const showSalary =
@@ -172,20 +178,30 @@ export const StaffView: React.FC<StaffViewProps> = ({
 
   const openCreate = useCallback(() => {
     setEditing(null);
-    setStaffId(`STF-${String(staff.length + 1).padStart(3, '0')}`);
+    const maxNum = staff.reduce((max, item) => {
+      const m = /^STF-(\d+)$/i.exec(item.staff_id);
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, staff.length);
+    setStaffId(`STF-${String(maxNum + 1).padStart(3, '0')}`);
     setFullName('');
     setRole('Teacher');
     setAssignedSubjects('');
-    setQualification('Bachelor of Education (Primary)');
+    setQualification('');
     setQualificationPdf(null);
     setPassportPhoto(null);
     setPhoneNumber('+256 772 ');
-    setEmail('@hannaprimary.ac.ug');
+    setEmail('');
     setMonthlySalary('1000000');
     setStatus('Active');
     setFormError(null);
     setModalOpen(true);
-  }, [staff.length]);
+
+    apiFetch<{ staff_id: string }>('/api/staff/next-id')
+      .then((res) => {
+        if (res.staff_id) setStaffId(res.staff_id);
+      })
+      .catch(() => {});
+  }, [staff]);
 
   useEffect(() => {
     if (openCreateOnMount && isAdmin) {
@@ -254,19 +270,21 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSuccessMsg(null);
     setSaving(true);
     try {
+      const trimmedEmail = email.trim();
       const payload = {
-        staff_id: staffId,
-        full_name: fullName,
+        staff_id: staffId.trim(),
+        full_name: fullName.trim(),
         role,
-        assigned_class_subjects: assignedSubjects,
-        qualification,
+        assigned_class_subjects: assignedSubjects.trim(),
+        qualification: qualification.trim(),
         qualification_pdf: qualificationPdf,
         passport_photo: passportPhoto,
-        phone_number: phoneNumber,
-        email,
-        monthly_salary: Number(monthlySalary),
+        phone_number: phoneNumber.trim(),
+        email: trimmedEmail,
+        monthly_salary: Number(monthlySalary) || 0,
         status,
       };
       if (editing) {
@@ -274,11 +292,15 @@ export const StaffView: React.FC<StaffViewProps> = ({
           method: 'PUT',
           body: JSON.stringify(payload),
         });
+        setSuccessMsg(`Staff member ${fullName.trim()} (${staffId.trim()}) has been updated successfully.`);
       } else {
-        await apiFetch('/api/staff', {
+        const res = await apiFetch<{ staff: StaffMember }>('/api/staff', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        setSuccessMsg(
+          `Staff member ${res.staff.full_name} (${res.staff.staff_id}) has been registered successfully.`
+        );
       }
       setModalOpen(false);
       await loadStaff();
@@ -390,6 +412,23 @@ export const StaffView: React.FC<StaffViewProps> = ({
           <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
         )}
 
+        {successMsg && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+              <span>{successMsg}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSuccessMsg(null)}
+              className="p-1 rounded hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+              aria-label="Dismiss message"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         <div className="rounded-lg border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -499,7 +538,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setIdCardStaff(st)}
-                            className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-md bg-[#0B63CE] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0952AD] transition-colors cursor-pointer"
                           >
                             <CreditCard className="w-3.5 h-3.5" />
                             <span>ID Card</span>
@@ -519,11 +558,30 @@ export const StaffView: React.FC<StaffViewProps> = ({
       <Modal
         open={modalOpen}
         title={editing ? `Edit Staff — ${editing.full_name}` : 'Add Staff Member'}
-        subtitle="Upload passport photo (JPG/PNG/WebP) and academic qualification certificate (PDF)."
+        subtitle="Fill in staff details below. Passport photo and certificate PDF are optional."
         maxWidthClass="max-w-2xl"
         onClose={() => setModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="staff-form"
+              disabled={saving || uploadingPhoto || uploadingPdf}
+              className="rounded-lg bg-[#0B63CE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0952AD] disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : editing ? 'Save Staff Changes' : 'Register Staff Member'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="staff-form" onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -541,17 +599,29 @@ export const StaffView: React.FC<StaffViewProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-800">Passport Photo</p>
-                <label className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingPhoto ? 'Uploading...' : passportPhoto ? 'Replace Photo' : 'Upload Photo'}</span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={handlePhotoUpload}
-                    disabled={uploadingPhoto}
-                    className="sr-only"
-                  />
-                </label>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingPhoto ? 'Uploading...' : passportPhoto ? 'Replace' : 'Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handlePhotoUpload}
+                      disabled={uploadingPhoto}
+                      className="sr-only"
+                    />
+                  </label>
+                  {passportPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setPassportPhoto(null)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -570,7 +640,16 @@ export const StaffView: React.FC<StaffViewProps> = ({
                   />
                 </label>
                 {qualificationPdf && (
-                  <span className="text-xs font-medium text-emerald-700">PDF attached</span>
+                  <>
+                    <span className="text-xs font-medium text-blue-700">PDF attached</span>
+                    <button
+                      type="button"
+                      onClick={() => setQualificationPdf(null)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -578,7 +657,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Staff Code</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Staff Code *</label>
               <input
                 type="text"
                 required
@@ -588,12 +667,13 @@ export const StaffView: React.FC<StaffViewProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
               <input
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Mr. Biiro Asadi"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -617,7 +697,6 @@ export const StaffView: React.FC<StaffViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Class / Subjects</label>
               <input
                 type="text"
-                required
                 value={assignedSubjects}
                 onChange={(e) => setAssignedSubjects(e.target.value)}
                 placeholder="e.g. P7 Blue · Math & Science"
@@ -630,7 +709,6 @@ export const StaffView: React.FC<StaffViewProps> = ({
             <label className="block text-xs font-medium text-slate-700 mb-1">Academic Qualification</label>
             <input
               type="text"
-              required
               value={qualification}
               onChange={(e) => setQualification(e.target.value)}
               placeholder="e.g. Bachelor of Education (Primary), Grade III Certificate"
@@ -640,7 +718,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Phone Number</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Phone Number *</label>
               <input
                 type="text"
                 required
@@ -650,12 +728,12 @@ export const StaffView: React.FC<StaffViewProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Email Address</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Email Address (Optional)</label>
               <input
                 type="email"
-                required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                placeholder="staff@hannaislamic.ac.ug"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -666,7 +744,6 @@ export const StaffView: React.FC<StaffViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">Monthly Salary (UGX)</label>
               <input
                 type="number"
-                required
                 min={0}
                 step={10000}
                 value={monthlySalary}
@@ -685,23 +762,6 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 <option value="Inactive">Inactive</option>
               </select>
             </div>
-          </div>
-
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || uploadingPhoto || uploadingPdf}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Staff Member'}
-            </button>
           </div>
         </form>
       </Modal>
@@ -791,63 +851,119 @@ export const StaffView: React.FC<StaffViewProps> = ({
         )}
       </Modal>
 
-      {/* Printable Staff ID Card Modal */}
+      {/* Printable Staff ID Card Modal (Royal Blue Geometric Shape — Zero Green) */}
       <Modal
         open={Boolean(idCardStaff)}
         title="Staff Identity Card"
         subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda"
         onClose={() => setIdCardStaff(null)}
-      >
-        {idCardStaff && (
-          <div className="space-y-4">
-            <div className="mx-auto max-w-sm rounded-xl border border-slate-300 bg-white overflow-hidden shadow-sm">
-              <div className="bg-[#135332] px-4 py-3 text-white flex items-center gap-3">
-                <div className="bg-white rounded-md p-1 shrink-0">
-                  <SchoolCrest className="w-10 h-9" />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-display text-xs font-extrabold tracking-wide uppercase truncate">
-                    HANNA ISLAMIC PRIMARY SCHOOL
-                  </p>
-                  <p className="text-[11px] text-emerald-100">Official Staff Identity Card</p>
-                </div>
-              </div>
-
-              <div className="p-5 flex items-center gap-4">
-                <div className="w-20 h-24 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
-                  <AuthPhoto
-                    src={idCardStaff.passport_photo}
-                    alt={idCardStaff.full_name}
-                    className="w-20 h-24 object-cover"
-                    fallbackText="No Photo"
-                  />
-                </div>
-                <div className="min-w-0 space-y-1 text-xs">
-                  <p className="font-display text-base font-bold text-slate-900 leading-tight">
-                    {idCardStaff.full_name}
-                  </p>
-                  <p className="font-mono font-semibold text-blue-700">{idCardStaff.staff_id}</p>
-                  <p className="font-semibold text-slate-800 uppercase">{idCardStaff.role}</p>
-                  <p className="text-slate-600">{idCardStaff.qualification || idCardStaff.assigned_class_subjects}</p>
-                  <p className="font-mono text-slate-500">{idCardStaff.phone_number}</p>
-                </div>
-              </div>
-
-              <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 flex items-center justify-between text-[11px] text-slate-600">
-                <span>Status: {idCardStaff.status}</span>
-                <span>Valid 2026 Academic Year</span>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2">
+        footer={
+          idCardStaff ? (
+            <>
+              <button
+                type="button"
+                disabled={exportingIdPdf}
+                onClick={async () => {
+                  setExportingIdPdf(true);
+                  try {
+                    const blob = idCardStaff.passport_photo
+                      ? await apiFetchBlob(idCardStaff.passport_photo).catch(() => null)
+                      : null;
+                    await downloadStaffIdCardPdf(idCardStaff, blob);
+                  } finally {
+                    setExportingIdPdf(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0952AD] disabled:opacity-60 cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>{exportingIdPdf ? 'Generating PDF...' : 'Export PDF'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#135332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0E4026] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-900 cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 <span>Print ID Card</span>
               </button>
+            </>
+          ) : undefined
+        }
+      >
+        {idCardStaff && (
+          <div className="space-y-4">
+            <div className="mx-auto max-w-sm rounded-xl border-2 border-[#0B63CE] bg-[#EAF3FE] overflow-hidden shadow-md relative">
+              {/* Angled Blue Polygon Header */}
+              <div className="relative bg-[#14265E] px-4 py-3.5 text-white overflow-hidden">
+                <svg
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  viewBox="0 0 400 84"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <polygon points="0,0 400,0 400,56 160,56 120,84 0,84" fill="#14265E" />
+                  <polygon points="116,84 164,56 400,56 400,66 170,66 124,84" fill="#388CF7" />
+                  <polygon points="300,0 400,0 400,48 345,48" fill="#0B63CE" opacity="0.45" />
+                </svg>
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="bg-white rounded-md p-1 shrink-0 ring-2 ring-[#388CF7]/60">
+                      <SchoolCrest className="w-9 h-8" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-display text-xs font-extrabold tracking-wide uppercase truncate text-white">
+                        HANNA ISLAMIC PRIMARY SCHOOL
+                      </p>
+                      <p className="text-[10px] text-sky-200">Official Staff Credential</p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded bg-[#0B63CE] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                    STAFF ID
+                  </span>
+                </div>
+              </div>
+
+              <div className="relative flex items-stretch">
+                {/* Left Royal Blue Polygon Photo Wing */}
+                <div
+                  className="bg-[#0B63CE] px-4 py-5 flex flex-col items-center justify-center gap-1.5 shrink-0"
+                  style={{ clipPath: 'polygon(0 0, 100% 0, 86% 100%, 0 100%)' }}
+                >
+                  <div className="w-20 h-24 rounded-lg border-2 border-white bg-white flex items-center justify-center overflow-hidden shadow-sm">
+                    <AuthPhoto
+                      src={idCardStaff.passport_photo}
+                      alt={idCardStaff.full_name}
+                      className="w-20 h-24 object-cover"
+                      fallbackText="No Photo"
+                    />
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-amber-300 tracking-wide pr-2">
+                    {idCardStaff.staff_id}
+                  </span>
+                </div>
+
+                {/* Right Staff Details */}
+                <div className="p-4 pl-2 min-w-0 flex-1 space-y-1 text-xs">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#0B63CE]">Staff Name</p>
+                  <p className="font-display text-base font-bold text-slate-900 leading-tight">
+                    {idCardStaff.full_name}
+                  </p>
+                  <p className="font-semibold text-[#1E3A8A] uppercase pt-0.5">{idCardStaff.role}</p>
+                  <p className="text-slate-700 text-[11px]">
+                    {idCardStaff.qualification || idCardStaff.assigned_class_subjects || 'School Personnel'}
+                  </p>
+                  <p className="font-mono text-slate-600 text-[11px]">{idCardStaff.phone_number}</p>
+                  <p className="text-[10px] font-semibold uppercase text-[#0B63CE] pt-0.5">
+                    Status: {idCardStaff.status}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-[#14265E] px-4 py-2 flex items-center justify-between text-[11px] text-sky-100">
+                <span className="font-semibold tracking-wide">WITH QURAN WE LIVE</span>
+                <span className="font-mono font-semibold text-sky-200">VALID 2027/2028</span>
+              </div>
             </div>
           </div>
         )}

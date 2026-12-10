@@ -43,8 +43,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   // Report filters
   const [reportDate, setReportDate] = useState(new Date().toISOString().slice(0, 10));
-  const [reportTermYear, setReportTermYear] = useState('Term 2 2026');
-  const [reportYear, setReportYear] = useState('2026');
+  const [reportTermYear, setReportTermYear] = useState('Term 1 2027');
+  const [reportYear, setReportYear] = useState('2027');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
@@ -118,7 +118,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   const openCreate = useCallback(() => {
     setEditing(null);
-    setExpenseCode(`EXP-2026-${String(expenses.length + 1).padStart(3, '0')}`);
+    setExpenseCode(`EXP-2027-${String(expenses.length + 1).padStart(3, '0')}`);
     setTitle('');
     setCategory('Food & Kitchen');
     setAmount('150000');
@@ -225,7 +225,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const termOptions =
     terms.length > 0
       ? terms.map((t) => `${t.term_name} ${t.academic_year}`)
-      : ['Term 1 2026', 'Term 2 2026', 'Term 3 2026'];
+      : ['Term 1 2027', 'Term 2 2027', 'Term 3 2027'];
 
   return (
     <div className="space-y-5">
@@ -414,9 +414,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     onChange={(e) => setReportYear(e.target.value)}
                     className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                   >
-                    <option value="2025">2025</option>
                     <option value="2026">2026</option>
                     <option value="2027">2027</option>
+                    <option value="2028">2028</option>
                   </select>
                 )}
                 <button
@@ -518,8 +518,27 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         title={editing ? `Edit Expense ${editing.expense_code}` : 'Record School Expense'}
         subtitle="All expenditures are logged for audit review."
         onClose={() => setModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="expense-form"
+              disabled={saving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Expense'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="expense-form" onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -558,7 +577,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Term 2 Maize Flour & Beans Delivery"
+              placeholder="e.g. Term 1 Maize Flour & Beans Delivery"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
             />
           </div>
@@ -607,23 +626,6 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               placeholder="Optional supplier or voucher details"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
             />
-          </div>
-
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Expense'}
-            </button>
           </div>
         </form>
       </Modal>

@@ -24,6 +24,9 @@ import {
   recalculateClassBalances,
   recalculateStudentBalance,
   recordActivityLog,
+  rollForwardStudentAccount,
+  STUDENT_CURRENT_TERM_FEE_SQL,
+  STUDENT_CYCLE_PAID_SQL,
   STUDENT_TOTAL_FEE_SQL,
 } from './db.ts';
 import {
@@ -35,12 +38,16 @@ import {
 import { buildSystemManualPdfBytes } from '../src/shared/systemManualPdf.ts';
 import {
   FEES_2027,
+  getAccountNameForCategory,
   getDefaultPermissionsForRole,
   hasPermission,
   normalizePermissions,
+  PAYMENT_ACCOUNT_META,
   type AuthUser,
   type ChatMessage,
   type ChatRoomId,
+  type DashboardRevenueCategoryItem,
+  type PaymentCategory,
   type PermissionKey,
   type ReportCardSubjectRow,
   type StaffPayment,
@@ -52,6 +59,15 @@ import {
   type TeacherAttendanceRecord,
   type UserRole,
 } from '../src/shared/types.ts';
+
+const VALID_PAYMENT_CATEGORIES = new Set<string>(PAYMENT_ACCOUNT_META.map((m) => m.category));
+
+function normalizePaymentCategory(raw: unknown): PaymentCategory {
+  if (typeof raw === 'string' && VALID_PAYMENT_CATEGORIES.has(raw.trim())) {
+    return raw.trim() as PaymentCategory;
+  }
+  return 'Tuition Fees';
+}
 
 export function createApiRouter(): Router {
   const router = Router();
@@ -349,7 +365,7 @@ export function createApiRouter(): Router {
         phone: '+256706280591',
         tiktok: 'hannaislamic2017',
         active_term: activeTerm,
-        admission_fee_minimum: FEES_2027.ADMISSION_FEE,
+        admission_fee_minimum: 0,
       },
       stats: {
         active_students: activeStudents,
@@ -461,9 +477,9 @@ export function createApiRouter(): Router {
       res.status(400).json({ error: 'Payment method must be Mobile Money, Bank Deposit, or Cash.' });
       return;
     }
-    if (paid < FEES_2027.ADMISSION_FEE || paid > 50000000) {
+    if (paid < 0 || paid > 50000000) {
       res.status(400).json({
-        error: `Admission payment must be at least UGX ${FEES_2027.ADMISSION_FEE.toLocaleString('en-UG')} (2027 Admission Fee).`,
+        error: 'Payment amount must be UGX 0 or a positive amount up to UGX 50,000,000.',
       });
       return;
     }
@@ -511,7 +527,6 @@ export function createApiRouter(): Router {
     db.exec('BEGIN');
     try {
       const admissionNumber = generateNextAdmissionNumber(db);
-      const receiptNumber = generateNextReceiptNumber(db);
 
       const stuRes = db
         .prepare(
@@ -549,15 +564,56 @@ export function createApiRouter(): Router {
         ? `Online Admission 2027 (${optionLabels} · Ref: ${cleanRef})`
         : `Online Admission 2027 (${optionLabels})`;
 
-      const payRes = db
-        .prepare(
-          `INSERT INTO finance_payments (
-             receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, recorded_by, notes
-           ) VALUES (?, ?, ?, ?, ?, ?, 'Online Admission Portal', ?)`
-        )
-        .run(receiptNumber, newStudentId, termYear, paid, payment_method, kampalaToday, paymentNotes);
+      const createdPaymentIds: number[] = [];
+      let primaryReceiptNumber = '';
 
-      const newPaymentId = Number(payRes.lastInsertRowid);
+      if (paid > 0) {
+        let remaining = paid;
+        const allocations: Array<{ category: PaymentCategory; amount: number; tag: string }> = [];
+
+        if (wantAdmission && remaining > 0) {
+          const alloc = Math.min(remaining, FEES_2027.ADMISSION_FEE);
+          allocations.push({ category: 'Registration / Admission Fee', amount: alloc, tag: 'REG' });
+          remaining -= alloc;
+        }
+        if (wantLunch && remaining > 0) {
+          const alloc = Math.min(remaining, FEES_2027.LUNCH_FEE);
+          allocations.push({ category: 'Lunch Fee', amount: alloc, tag: 'LNC' });
+          remaining -= alloc;
+        }
+        if (wantUniform && remaining > 0) {
+          const alloc = Math.min(remaining, FEES_2027.UNIFORM_FEE);
+          allocations.push({ category: 'Uniform Fee', amount: alloc, tag: 'UNI' });
+          remaining -= alloc;
+        }
+        if (remaining > 0) {
+          allocations.push({ category: 'Tuition Fees', amount: remaining, tag: 'TUI' });
+        }
+
+        const baseReceiptNumber = generateNextReceiptNumber(db);
+        primaryReceiptNumber = baseReceiptNumber;
+        const insertPayStmt = db.prepare(
+          `INSERT INTO finance_payments (
+             receipt_number, student_id, term_year, payment_category, amount_paid, payment_method, payment_date, recorded_by, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Online Admission Portal', ?)`
+        );
+
+        allocations.forEach((item, idx) => {
+          const rct = idx === 0 ? baseReceiptNumber : `${baseReceiptNumber}-${item.tag}`;
+          const payRes = insertPayStmt.run(
+            rct,
+            newStudentId,
+            termYear,
+            item.category,
+            item.amount,
+            payment_method,
+            kampalaToday,
+            `${paymentNotes} [${item.category}]`
+          );
+          createdPaymentIds.push(Number(payRes.lastInsertRowid));
+        });
+      }
+
       const remainingBalance = recalculateStudentBalance(db, newStudentId);
 
       recordActivityLog(db, {
@@ -566,8 +622,11 @@ export function createApiRouter(): Router {
         user_role: 'public',
         action: 'ONLINE_ADMISSION',
         module: 'finance',
-        target_id: receiptNumber,
-        details: `Online admission registered ${cleanName} (${admissionNumber}) into ${classRow.class_label} [${section}] with ${payment_method} payment of UGX ${paid.toLocaleString('en-UG')} (Receipt ${receiptNumber}).`,
+        target_id: primaryReceiptNumber || admissionNumber,
+        details:
+          paid > 0
+            ? `Online admission registered ${cleanName} (${admissionNumber}) into ${classRow.class_label} [${section}] with ${payment_method} payment of UGX ${paid.toLocaleString('en-UG')} (Receipt ${primaryReceiptNumber}).`
+            : `Online admission registered ${cleanName} (${admissionNumber}) into ${classRow.class_label} [${section}] with UGX 0 initial deposit (deferred payment).`,
         ip_address: getClientIp(req),
       });
 
@@ -576,32 +635,42 @@ export function createApiRouter(): Router {
       const student = db
         .prepare(
           `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
                   ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+                  (${STUDENT_CYCLE_PAID_SQL}) AS total_paid
            FROM students s
            JOIN classes c ON c.id = s.class_id
            WHERE s.id = ?`
         )
         .get(newStudentId);
 
-      const payment = db
-        .prepare(
-          `SELECT fp.*, s.full_name AS student_name, s.admission_number,
-                  s.fee_balance AS student_balance,
-                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
-                  TRIM(c.class_name || ' ' || c.stream) AS class_label
-           FROM finance_payments fp
-           JOIN students s ON s.id = fp.student_id
-           JOIN classes c ON c.id = s.class_id
-           WHERE fp.id = ?`
-        )
-        .get(newPaymentId);
+      const paySelectStmt = db.prepare(
+        `SELECT fp.*, s.full_name AS student_name, s.admission_number,
+                s.fee_balance AS student_balance,
+                ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
+                (${STUDENT_CYCLE_PAID_SQL}) AS total_paid,
+                TRIM(c.class_name || ' ' || c.stream) AS class_label
+         FROM finance_payments fp
+         JOIN students s ON s.id = fp.student_id
+         JOIN classes c ON c.id = s.class_id
+         WHERE fp.id = ?`
+      );
+      const createdPayments = createdPaymentIds.map((pid) => {
+        const row = paySelectStmt.get(pid) as Record<string, unknown>;
+        return {
+          ...row,
+          account_name: getAccountNameForCategory(row.payment_category as string | undefined),
+        };
+      });
 
       res.status(201).json({
-        message: `${cleanName} has been officially registered (${section} Section) under Admission No. ${admissionNumber} and synced to the Bursary ledger.`,
+        message:
+          paid > 0
+            ? `${cleanName} has been officially registered (${section} Section) under Admission No. ${admissionNumber} and synced to the Bursary ledger.`
+            : `${cleanName} has been officially registered (${section} Section) under Admission No. ${admissionNumber} with payment deferred to the Bursar office.`,
         student,
-        payment,
+        payment: createdPayments[0] ?? null,
+        payments: createdPayments,
         totals: {
           termlyFee: expectedTotalFee,
           totalPaid: paid,
@@ -928,6 +997,10 @@ export function createApiRouter(): Router {
       .all();
 
     let totalFeesCollected: number | null = null;
+    let totalExpectedFees: number | null = null;
+    let totalOutstandingFees: number | null = null;
+    let grandTotalRevenue: number | null = null;
+    let revenueByCategory: DashboardRevenueCategoryItem[] = [];
     let totalExpenses: number | null = null;
     let netBalance: number | null = null;
     let clearedCount = 0;
@@ -936,14 +1009,59 @@ export function createApiRouter(): Router {
     let recentExpenses: unknown[] = [];
 
     if (canSeeFinanceDashboard) {
-      totalFeesCollected = (db.prepare('SELECT COALESCE(SUM(amount_paid), 0) AS total FROM finance_payments').get() as { total: number }).total;
+      const catRows = db
+        .prepare(
+          `SELECT COALESCE(payment_category, 'Tuition Fees') AS category,
+                  COUNT(*) AS tx_count,
+                  COALESCE(SUM(amount_paid), 0) AS total
+           FROM finance_payments
+           GROUP BY COALESCE(payment_category, 'Tuition Fees')`
+        )
+        .all() as Array<{ category: string; tx_count: number; total: number }>;
+
+      const catMap = new Map<string, { tx_count: number; total: number }>();
+      for (const r of catRows) {
+        catMap.set(r.category, { tx_count: Number(r.tx_count || 0), total: Number(r.total || 0) });
+      }
+
+      revenueByCategory = PAYMENT_ACCOUNT_META.map((meta) => {
+        const hit = catMap.get(meta.category);
+        return {
+          category: meta.category,
+          account_name: meta.accountName,
+          tx_count: hit?.tx_count ?? 0,
+          total: hit?.total ?? 0,
+          affects_fee_balance: meta.affectsFeeBalance,
+        };
+      });
+
+      grandTotalRevenue = (
+        db.prepare('SELECT COALESCE(SUM(amount_paid), 0) AS total FROM finance_payments').get() as { total: number }
+      ).total;
+      totalFeesCollected = grandTotalRevenue;
+      totalExpectedFees = (
+        db
+          .prepare(
+            `SELECT COALESCE(SUM(${STUDENT_TOTAL_FEE_SQL}), 0) AS total
+             FROM students s
+             JOIN classes c ON c.id = s.class_id
+             WHERE s.status = 'Active'`
+          )
+          .get() as { total: number }
+      ).total;
+      totalOutstandingFees = (
+        db.prepare("SELECT COALESCE(SUM(fee_balance), 0) AS total FROM students WHERE status = 'Active'").get() as {
+          total: number;
+        }
+      ).total;
+
       totalExpenses = (db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses').get() as { total: number }).total;
-      netBalance = totalFeesCollected - totalExpenses;
+      netBalance = grandTotalRevenue - totalExpenses;
 
       clearedCount = (db.prepare("SELECT COUNT(*) AS count FROM students WHERE status = 'Active' AND fee_balance = 0").get() as { count: number }).count;
       pendingCount = (db.prepare("SELECT COUNT(*) AS count FROM students WHERE status = 'Active' AND fee_balance > 0").get() as { count: number }).count;
 
-      recentPayments = db
+      const rawRecent = db
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
@@ -953,7 +1071,12 @@ export function createApiRouter(): Router {
            ORDER BY fp.payment_date DESC, fp.id DESC
            LIMIT 5`
         )
-        .all();
+        .all() as Array<Record<string, unknown>>;
+
+      recentPayments = rawRecent.map((p) => ({
+        ...p,
+        account_name: getAccountNameForCategory(p.payment_category as string | undefined),
+      }));
 
       recentExpenses = db
         .prepare('SELECT * FROM expenses ORDER BY expense_date DESC, id DESC LIMIT 5')
@@ -964,6 +1087,10 @@ export function createApiRouter(): Router {
       total_active_students: activeStudents,
       total_staff: totalStaff,
       total_fees_collected: totalFeesCollected,
+      total_expected_fees: totalExpectedFees,
+      total_outstanding_fees: totalOutstandingFees,
+      grand_total_revenue: grandTotalRevenue,
+      revenue_by_category: revenueByCategory,
       total_expenses: totalExpenses,
       net_balance: netBalance,
       p7_candidates_count: p7Count,
@@ -1013,8 +1140,9 @@ export function createApiRouter(): Router {
         .prepare(
           `SELECT s.*,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
                   ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+                  (${STUDENT_CYCLE_PAID_SQL}) AS total_paid
            FROM students s
            JOIN classes c ON c.id = s.class_id
            ${whereSql}
@@ -1024,7 +1152,16 @@ export function createApiRouter(): Router {
 
       const students = rows.map((r) => {
         if (!isFinanceAuthorized) {
-          return { ...r, fee_balance: 0, total_paid: 0, termly_fee: 0 };
+          return {
+            ...r,
+            fee_balance: 0,
+            total_paid: 0,
+            termly_fee: 0,
+            current_term_fee: 0,
+            custom_fee: null,
+            arrears_balance: 0,
+            fee_notes: '',
+          };
         }
         return r;
       });
@@ -1092,8 +1229,9 @@ export function createApiRouter(): Router {
         .prepare(
           `SELECT s.*,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
                   ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+                  (${STUDENT_CYCLE_PAID_SQL}) AS total_paid
            FROM students s
            JOIN classes c ON c.id = s.class_id
            WHERE s.id = ?`
@@ -1117,8 +1255,8 @@ export function createApiRouter(): Router {
         )
         .all(id);
 
-      const payments = isFinanceAuthorized
-        ? db
+      const rawPayments = isFinanceAuthorized
+        ? (db
             .prepare(
               `SELECT fp.*, s.full_name AS student_name, s.admission_number,
                       TRIM(c.class_name || ' ' || c.stream) AS class_label
@@ -1128,11 +1266,26 @@ export function createApiRouter(): Router {
                WHERE fp.student_id = ?
                ORDER BY fp.payment_date DESC, fp.id DESC`
             )
-            .all(id)
+            .all(id) as Array<Record<string, unknown>>)
         : [];
+      const payments = rawPayments.map((p) => ({
+        ...p,
+        account_name: getAccountNameForCategory(p.payment_category as string | undefined),
+      }));
 
       res.json({
-        student: isFinanceAuthorized ? student : { ...student, fee_balance: 0, total_paid: 0, termly_fee: 0 },
+        student: isFinanceAuthorized
+          ? student
+          : {
+              ...student,
+              fee_balance: 0,
+              total_paid: 0,
+              termly_fee: 0,
+              current_term_fee: 0,
+              custom_fee: null,
+              arrears_balance: 0,
+              fee_notes: '',
+            },
         payments,
         marks,
       });
@@ -1150,6 +1303,9 @@ export function createApiRouter(): Router {
       include_lunch,
       include_uniform,
       include_admission,
+      custom_fee,
+      arrears_balance,
+      fee_notes,
       guardian_name,
       guardian_phone,
       admission_date,
@@ -1176,10 +1332,23 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const isFinanceAuthorized =
+      hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
+
     const section: 'Day' | 'Boarding' = section_type === 'Boarding' ? 'Boarding' : 'Day';
     const wantLunch = section === 'Day' && Boolean(include_lunch);
     const wantUniform = Boolean(include_uniform);
     const wantAdmission = Boolean(include_admission);
+
+    const parsedCustomFee =
+      isFinanceAuthorized && custom_fee !== undefined && custom_fee !== null && String(custom_fee).trim() !== ''
+        ? Math.max(0, Math.round(Number(custom_fee) || 0))
+        : null;
+    const parsedArrears =
+      isFinanceAuthorized && arrears_balance !== undefined && arrears_balance !== null && String(arrears_balance).trim() !== ''
+        ? Math.max(0, Math.round(Number(arrears_balance) || 0))
+        : 0;
+    const parsedFeeNotes = isFinanceAuthorized && typeof fee_notes === 'string' ? fee_notes.trim().slice(0, 300) : '';
 
     const rawAdm = typeof admission_number === 'string' ? admission_number.trim() : '';
     const finalAdmissionNumber =
@@ -1197,8 +1366,9 @@ export function createApiRouter(): Router {
           `INSERT INTO students (
              admission_number, full_name, gender, date_of_birth, class_id,
              section_type, include_lunch, include_uniform, include_admission,
+             custom_fee, arrears_balance, fee_notes,
              guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
         )
         .run(
           finalAdmissionNumber,
@@ -1210,6 +1380,9 @@ export function createApiRouter(): Router {
           wantLunch ? 1 : 0,
           wantUniform ? 1 : 0,
           wantAdmission ? 1 : 0,
+          parsedCustomFee,
+          parsedArrears,
+          parsedFeeNotes,
           String(guardian_name).trim(),
           String(guardian_phone).trim(),
           String(admission_date || new Date().toISOString().slice(0, 10)),
@@ -1231,16 +1404,28 @@ export function createApiRouter(): Router {
         ip_address: getClientIp(req),
       });
 
-      const isFinanceAuthorized =
-        hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
       const created = db
         .prepare(
-          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, ${STUDENT_TOTAL_FEE_SQL} AS termly_fee, 0 AS total_paid
+          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
+                  0 AS total_paid
            FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?`
         )
         .get(newId) as Record<string, unknown>;
       res.status(201).json({
-        student: isFinanceAuthorized ? created : { ...created, fee_balance: 0, total_paid: 0, termly_fee: 0 },
+        student: isFinanceAuthorized
+          ? created
+          : {
+              ...created,
+              fee_balance: 0,
+              total_paid: 0,
+              termly_fee: 0,
+              current_term_fee: 0,
+              custom_fee: null,
+              arrears_balance: 0,
+              fee_notes: '',
+            },
       });
     } catch {
       res.status(409).json({ error: `Admission number "${finalAdmissionNumber}" is already assigned.` });
@@ -1257,10 +1442,23 @@ export function createApiRouter(): Router {
     const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as
       | {
           id: number;
+          admission_number: string;
+          full_name: string;
+          gender: 'Male' | 'Female';
+          date_of_birth: string;
+          class_id: number;
           section_type?: 'Day' | 'Boarding';
           include_lunch?: number;
           include_uniform?: number;
           include_admission?: number;
+          custom_fee?: number | null;
+          arrears_balance?: number;
+          fee_notes?: string;
+          guardian_name: string;
+          guardian_phone: string;
+          admission_date: string;
+          passport_photo: string | null;
+          status: 'Active' | 'Inactive';
         }
       | undefined;
     if (!existing) {
@@ -1278,6 +1476,10 @@ export function createApiRouter(): Router {
       include_lunch,
       include_uniform,
       include_admission,
+      custom_fee,
+      arrears_balance,
+      fee_notes,
+      carry_forward_balance,
       guardian_name,
       guardian_phone,
       admission_date,
@@ -1285,10 +1487,24 @@ export function createApiRouter(): Router {
       status,
     } = req.body ?? {};
 
-    if (!full_name || !admission_number || !class_id || !guardian_name || !guardian_phone) {
+    const nextAdm =
+      admission_number !== undefined ? String(admission_number).trim() : existing.admission_number;
+    const nextName = full_name !== undefined ? String(full_name).trim() : existing.full_name;
+    const nextClassId = class_id !== undefined ? Number(class_id) : existing.class_id;
+    const nextGuardian = guardian_name !== undefined ? String(guardian_name).trim() : existing.guardian_name;
+    const nextPhone = guardian_phone !== undefined ? String(guardian_phone).trim() : existing.guardian_phone;
+    const nextDob = date_of_birth !== undefined ? String(date_of_birth || existing.date_of_birth) : existing.date_of_birth;
+    const nextAdmDate = admission_date !== undefined ? String(admission_date || existing.admission_date) : existing.admission_date;
+    const nextGender = gender === 'Female' || gender === 'Male' ? gender : existing.gender;
+    const nextStatus = status === 'Inactive' || status === 'Active' ? status : existing.status;
+
+    if (!nextName || !nextAdm || !Number.isInteger(nextClassId) || nextClassId <= 0 || !nextGuardian || !nextPhone) {
       res.status(400).json({ error: 'All required student fields must be provided.' });
       return;
     }
+
+    const isFinanceAuthorized =
+      hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
 
     const nextSection: 'Day' | 'Boarding' =
       section_type === 'Boarding'
@@ -1313,34 +1529,68 @@ export function createApiRouter(): Router {
     const nextAdmission =
       include_admission !== undefined ? (include_admission ? 1 : 0) : existing.include_admission ? 1 : 0;
 
+    // Preserve existing photo when passport_photo is omitted from request body
+    const photoPattern = /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/;
     const safePhoto =
-      typeof passport_photo === 'string' &&
-      /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
-        ? passport_photo
-        : null;
+      passport_photo === undefined
+        ? existing.passport_photo
+        : passport_photo === null || passport_photo === ''
+          ? null
+          : typeof passport_photo === 'string' && photoPattern.test(passport_photo)
+            ? passport_photo
+            : existing.passport_photo;
+
+    const nextCustomFee =
+      !isFinanceAuthorized || custom_fee === undefined
+        ? existing.custom_fee ?? null
+        : custom_fee === null || String(custom_fee).trim() === ''
+          ? null
+          : Math.max(0, Math.round(Number(custom_fee) || 0));
+
+    let nextArrears =
+      !isFinanceAuthorized || arrears_balance === undefined
+        ? existing.arrears_balance ?? 0
+        : Math.max(0, Math.round(Number(arrears_balance) || 0));
+
+    const nextFeeNotes =
+      !isFinanceAuthorized || fee_notes === undefined
+        ? existing.fee_notes ?? ''
+        : String(fee_notes).trim().slice(0, 300);
 
     try {
+      db.exec('BEGIN');
+      if (carry_forward_balance === true && nextClassId !== existing.class_id) {
+        const carried = rollForwardStudentAccount(db, id, { clearCustomFee: false });
+        if (arrears_balance === undefined || !isFinanceAuthorized) {
+          nextArrears = carried.arrearsCarried;
+        }
+      }
+
       db.prepare(
         `UPDATE students
          SET admission_number = ?, full_name = ?, gender = ?, date_of_birth = ?, class_id = ?,
              section_type = ?, include_lunch = ?, include_uniform = ?, include_admission = ?,
+             custom_fee = ?, arrears_balance = ?, fee_notes = ?,
              guardian_name = ?, guardian_phone = ?, admission_date = ?, passport_photo = ?, status = ?
          WHERE id = ?`
       ).run(
-        String(admission_number).trim(),
-        String(full_name).trim(),
-        gender === 'Female' ? 'Female' : 'Male',
-        String(date_of_birth || '2014-01-01'),
-        Number(class_id),
+        nextAdm,
+        nextName,
+        nextGender,
+        nextDob,
+        nextClassId,
         nextSection,
         nextLunch,
         nextUniform,
         nextAdmission,
-        String(guardian_name).trim(),
-        String(guardian_phone).trim(),
-        String(admission_date || '2027-02-01'),
+        nextCustomFee,
+        nextArrears,
+        nextFeeNotes,
+        nextGuardian,
+        nextPhone,
+        nextAdmDate,
         safePhoto,
-        status === 'Inactive' ? 'Inactive' : 'Active',
+        nextStatus,
         id
       );
 
@@ -1353,23 +1603,40 @@ export function createApiRouter(): Router {
         action: 'UPDATE_STUDENT',
         module: 'students',
         target_id: String(id),
-        details: `Updated student profile for ${String(full_name).trim()} (${String(admission_number).trim()}, ${nextSection} Section).`,
+        details: `Updated student profile for ${nextName} (${nextAdm}, ${nextSection} Section).`,
         ip_address: getClientIp(req),
       });
+      db.exec('COMMIT');
 
-      const isFinanceAuthorized =
-        hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
       const updated = db
         .prepare(
-          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label, ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid
+          `SELECT s.*, TRIM(c.class_name || ' ' || c.stream) AS class_label,
+                  ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
+                  ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
+                  (${STUDENT_CYCLE_PAID_SQL}) AS total_paid
            FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?`
         )
         .get(id) as Record<string, unknown>;
       res.json({
-        student: isFinanceAuthorized ? updated : { ...updated, fee_balance: 0, total_paid: 0, termly_fee: 0 },
+        student: isFinanceAuthorized
+          ? updated
+          : {
+              ...updated,
+              fee_balance: 0,
+              total_paid: 0,
+              termly_fee: 0,
+              current_term_fee: 0,
+              custom_fee: null,
+              arrears_balance: 0,
+              fee_notes: '',
+            },
       });
     } catch {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback if not active
+      }
       res.status(409).json({ error: 'Failed to update student (duplicate admission number or invalid class).' });
     }
   });
@@ -1613,6 +1880,23 @@ export function createApiRouter(): Router {
     }
   );
 
+  router.get('/staff/next-id', requireAuth, requireRole(['admin']), (_req, res) => {
+    const rows = db.prepare("SELECT staff_id FROM staff WHERE staff_id LIKE 'STF-%'").all() as Array<{ staff_id: string }>;
+    let maxNum = 0;
+    for (const r of rows) {
+      const parsed = Number.parseInt(r.staff_id.slice(4), 10);
+      if (Number.isFinite(parsed) && parsed > maxNum) maxNum = parsed;
+    }
+    let nextNum = maxNum + 1;
+    let candidate = `STF-${String(nextNum).padStart(3, '0')}`;
+    const check = db.prepare('SELECT 1 FROM staff WHERE staff_id = ?');
+    while (check.get(candidate)) {
+      nextNum += 1;
+      candidate = `STF-${String(nextNum).padStart(3, '0')}`;
+    }
+    res.json({ staff_id: candidate });
+  });
+
   router.post('/staff/upload', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
     const { kind, dataBase64 } = req.body ?? {};
     if (kind !== 'photo' && kind !== 'pdf') {
@@ -1719,8 +2003,11 @@ export function createApiRouter(): Router {
       monthly_salary,
       status,
     } = req.body ?? {};
-    if (!staff_id || !full_name || !role || !phone_number || !email) {
-      res.status(400).json({ error: 'Staff ID, full name, role, phone number, and email are required.' });
+    const cleanStaffId = typeof staff_id === 'string' ? staff_id.trim() : '';
+    const cleanFullName = typeof full_name === 'string' ? full_name.trim() : '';
+    const cleanPhone = typeof phone_number === 'string' ? phone_number.trim() : '';
+    if (!cleanStaffId || !cleanFullName || !role || !cleanPhone) {
+      res.status(400).json({ error: 'Staff Code, full name, role, and phone number are required.' });
       return;
     }
     if (!['Teacher', 'Bursar', 'Administrator', 'Support Staff'].includes(role)) {
@@ -1745,15 +2032,15 @@ export function createApiRouter(): Router {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          String(staff_id).trim(),
-          String(full_name).trim(),
+          cleanStaffId,
+          cleanFullName,
           role,
           String(assigned_class_subjects || '').trim(),
           String(qualification || '').trim(),
           safePdf,
           safePhoto,
-          String(phone_number).trim(),
-          String(email).trim(),
+          cleanPhone,
+          String(email || '').trim(),
           salary,
           status === 'Inactive' ? 'Inactive' : 'Active'
         );
@@ -1766,20 +2053,35 @@ export function createApiRouter(): Router {
         action: 'CREATE_STAFF',
         module: 'staff',
         target_id: String(newId),
-        details: `Added staff member ${String(full_name).trim()} (${String(staff_id).trim()}, ${role}).`,
+        details: `Added staff member ${cleanFullName} (${cleanStaffId}, ${role}).`,
         ip_address: getClientIp(req),
       });
 
       const created = db.prepare('SELECT * FROM staff WHERE id = ?').get(newId);
       res.status(201).json({ staffMember: created });
     } catch {
-      res.status(409).json({ error: `Staff ID "${staff_id}" already exists.` });
+      res.status(409).json({ error: `Staff ID "${cleanStaffId}" already exists.` });
     }
   });
 
   router.put('/staff/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM staff WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT * FROM staff WHERE id = ?').get(id) as
+      | {
+          id: number;
+          staff_id: string;
+          full_name: string;
+          role: string;
+          assigned_class_subjects: string;
+          qualification: string;
+          qualification_pdf: string | null;
+          passport_photo: string | null;
+          phone_number: string;
+          email: string;
+          monthly_salary: number;
+          status: string;
+        }
+      | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Staff member not found.' });
       return;
@@ -1798,38 +2100,65 @@ export function createApiRouter(): Router {
       monthly_salary,
       status,
     } = req.body ?? {};
-    if (!staff_id || !full_name || !role || !phone_number || !email) {
-      res.status(400).json({ error: 'Required staff fields missing.' });
+
+    const nextStaffId = staff_id !== undefined ? String(staff_id).trim() : existing.staff_id;
+    const nextFullName = full_name !== undefined ? String(full_name).trim() : existing.full_name;
+    const nextRole = role !== undefined ? String(role) : existing.role;
+    const nextPhone = phone_number !== undefined ? String(phone_number).trim() : existing.phone_number;
+
+    if (!nextStaffId || !nextFullName || !nextRole || !nextPhone) {
+      res.status(400).json({ error: 'Staff Code, full name, role, and phone number are required.' });
       return;
     }
 
+    const photoPattern = /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/;
+    const pdfPattern = /^\/api\/uploads\/qualifications\/[a-zA-Z0-9_-]+\.pdf$/;
+
     const safePhoto =
-      typeof passport_photo === 'string' && /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
-        ? passport_photo
-        : null;
+      passport_photo === undefined
+        ? existing.passport_photo
+        : passport_photo === null || passport_photo === ''
+          ? null
+          : typeof passport_photo === 'string' && photoPattern.test(passport_photo)
+            ? passport_photo
+            : existing.passport_photo;
+
     const safePdf =
-      typeof qualification_pdf === 'string' && /^\/api\/uploads\/qualifications\/[a-zA-Z0-9_-]+\.pdf$/.test(qualification_pdf)
-        ? qualification_pdf
-        : null;
+      qualification_pdf === undefined
+        ? existing.qualification_pdf
+        : qualification_pdf === null || qualification_pdf === ''
+          ? null
+          : typeof qualification_pdf === 'string' && pdfPattern.test(qualification_pdf)
+            ? qualification_pdf
+            : existing.qualification_pdf;
 
     try {
-      const salary = Math.max(0, Math.round(Number(monthly_salary) || 0));
+      const salary =
+        monthly_salary !== undefined
+          ? Math.max(0, Math.round(Number(monthly_salary) || 0))
+          : Number(existing.monthly_salary || 0);
+      const nextAssigned =
+        assigned_class_subjects !== undefined ? String(assigned_class_subjects || '').trim() : existing.assigned_class_subjects;
+      const nextQual = qualification !== undefined ? String(qualification || '').trim() : existing.qualification;
+      const nextEmail = email !== undefined ? String(email || '').trim() : existing.email;
+      const nextStatus = status === 'Inactive' || status === 'Active' ? status : existing.status;
+
       db.prepare(
         `UPDATE staff
          SET staff_id = ?, full_name = ?, role = ?, assigned_class_subjects = ?, qualification = ?, qualification_pdf = ?, passport_photo = ?, phone_number = ?, email = ?, monthly_salary = ?, status = ?
          WHERE id = ?`
       ).run(
-        String(staff_id).trim(),
-        String(full_name).trim(),
-        role,
-        String(assigned_class_subjects || '').trim(),
-        String(qualification || '').trim(),
+        nextStaffId,
+        nextFullName,
+        nextRole,
+        nextAssigned,
+        nextQual,
         safePdf,
         safePhoto,
-        String(phone_number).trim(),
-        String(email).trim(),
+        nextPhone,
+        nextEmail,
         salary,
-        status === 'Inactive' ? 'Inactive' : 'Active',
+        nextStatus,
         id
       );
 
@@ -1840,7 +2169,7 @@ export function createApiRouter(): Router {
         action: 'UPDATE_STAFF',
         module: 'staff',
         target_id: String(id),
-        details: `Updated staff profile for ${String(full_name).trim()} (${String(staff_id).trim()}).`,
+        details: `Updated staff profile for ${nextFullName} (${nextStaffId}).`,
         ip_address: getClientIp(req),
       });
 
@@ -1881,6 +2210,7 @@ export function createApiRouter(): Router {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const classId = req.query.class_id ? Number(req.query.class_id) : null;
     const method = typeof req.query.method === 'string' ? req.query.method.trim() : '';
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
 
     const conditions: string[] = [];
     const params: Array<string | number> = [];
@@ -1898,14 +2228,18 @@ export function createApiRouter(): Router {
       conditions.push('fp.payment_method = ?');
       params.push(method);
     }
+    if (category && VALID_PAYMENT_CATEGORIES.has(category)) {
+      conditions.push("COALESCE(fp.payment_category, 'Tuition Fees') = ?");
+      params.push(category);
+    }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const payments = db
+    const rawPayments = db
       .prepare(
         `SELECT fp.*, s.full_name AS student_name, s.admission_number,
                 s.fee_balance AS student_balance,
                 ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
+                (${STUDENT_CYCLE_PAID_SQL}) AS total_paid,
                 TRIM(c.class_name || ' ' || c.stream) AS class_label
          FROM finance_payments fp
          JOIN students s ON s.id = fp.student_id
@@ -1913,23 +2247,97 @@ export function createApiRouter(): Router {
          ${whereSql}
          ORDER BY fp.payment_date DESC, fp.id DESC`
       )
-      .all(...params);
+      .all(...params) as Array<Record<string, unknown>>;
 
-    const summary = db
+    const payments = rawPayments.map((p) => ({
+      ...p,
+      payment_category: normalizePaymentCategory(p.payment_category),
+      account_name: getAccountNameForCategory(p.payment_category as string | undefined),
+    }));
+
+    const totalsRow = db
       .prepare(
         `SELECT COALESCE(SUM(amount_paid), 0) AS total_collected,
                 COUNT(*) AS receipt_count
          FROM finance_payments`
       )
-      .get();
+      .get() as { total_collected: number; receipt_count: number };
 
-    res.json({ payments, summary });
+    const catRows = db
+      .prepare(
+        `SELECT COALESCE(payment_category, 'Tuition Fees') AS category,
+                COUNT(*) AS tx_count,
+                COALESCE(SUM(amount_paid), 0) AS total
+         FROM finance_payments
+         GROUP BY COALESCE(payment_category, 'Tuition Fees')`
+      )
+      .all() as Array<{ category: string; tx_count: number; total: number }>;
+
+    const catMap = new Map<string, { tx_count: number; total: number }>();
+    for (const r of catRows) {
+      catMap.set(r.category, { tx_count: Number(r.tx_count || 0), total: Number(r.total || 0) });
+    }
+
+    const byCategory: DashboardRevenueCategoryItem[] = PAYMENT_ACCOUNT_META.map((meta) => {
+      const hit = catMap.get(meta.category);
+      return {
+        category: meta.category,
+        account_name: meta.accountName,
+        tx_count: hit?.tx_count ?? 0,
+        total: hit?.total ?? 0,
+        affects_fee_balance: meta.affectsFeeBalance,
+      };
+    });
+
+    const totalFeeAccountCollected = byCategory
+      .filter((c) => c.affects_fee_balance)
+      .reduce((acc, c) => acc + c.total, 0);
+
+    const totalExpectedFees = (
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(${STUDENT_TOTAL_FEE_SQL}), 0) AS total
+           FROM students s
+           JOIN classes c ON c.id = s.class_id
+           WHERE s.status = 'Active'`
+        )
+        .get() as { total: number }
+    ).total;
+
+    const totalOutstandingFees = (
+      db.prepare("SELECT COALESCE(SUM(fee_balance), 0) AS total FROM students WHERE status = 'Active'").get() as {
+        total: number;
+      }
+    ).total;
+
+    res.json({
+      payments,
+      summary: {
+        total_collected: totalsRow.total_collected,
+        total_fee_account_collected: totalFeeAccountCollected,
+        total_expected_fees: totalExpectedFees,
+        total_outstanding_fees: totalOutstandingFees,
+        receipt_count: totalsRow.receipt_count,
+        by_category: byCategory,
+      },
+    });
   });
 
   router.post('/finance', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
-    const { receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, notes } = req.body ?? {};
+    const {
+      receipt_number,
+      student_id,
+      term_year,
+      payment_category,
+      amount_paid,
+      payment_method,
+      payment_date,
+      notes,
+    } = req.body ?? {};
     const sid = Number(student_id);
     const amount = Math.round(Number(amount_paid) || 0);
+    const category = normalizePaymentCategory(payment_category);
+    const accountName = getAccountNameForCategory(category);
 
     if (!receipt_number || !Number.isInteger(sid) || amount <= 0 || !term_year) {
       res.status(400).json({ error: 'Receipt number, valid student, term, and positive UGX amount are required.' });
@@ -1952,13 +2360,14 @@ export function createApiRouter(): Router {
     try {
       const result = db
         .prepare(
-          `INSERT INTO finance_payments (receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, recorded_by, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO finance_payments (receipt_number, student_id, term_year, payment_category, amount_paid, payment_method, payment_date, recorded_by, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           String(receipt_number).trim(),
           sid,
           String(term_year).trim(),
+          category,
           amount,
           payment_method,
           String(payment_date || new Date().toISOString().slice(0, 10)),
@@ -1976,7 +2385,7 @@ export function createApiRouter(): Router {
         action: 'RECORD_PAYMENT',
         module: 'finance',
         target_id: String(receipt_number).trim(),
-        details: `Recorded UGX ${amount.toLocaleString('en-UG')} (${payment_method}) for ${student.full_name} [${student.admission_number}]. Remaining balance: UGX ${newBalance.toLocaleString('en-UG')}.`,
+        details: `Recorded UGX ${amount.toLocaleString('en-UG')} to ${accountName} (${payment_method}) for ${student.full_name} [${student.admission_number}]. Remaining balance: UGX ${newBalance.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
       });
 
@@ -1986,15 +2395,17 @@ export function createApiRouter(): Router {
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number, s.fee_balance AS student_balance,
                   ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
+                  (${STUDENT_CYCLE_PAID_SQL}) AS total_paid,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
            FROM finance_payments fp
            JOIN students s ON s.id = fp.student_id
            JOIN classes c ON c.id = s.class_id
            WHERE fp.id = ?`
         )
-        .get(newId);
-      res.status(201).json({ payment: created });
+        .get(newId) as Record<string, unknown>;
+      res.status(201).json({
+        payment: { ...created, account_name: getAccountNameForCategory(created.payment_category as string | undefined) },
+      });
     } catch {
       db.exec('ROLLBACK');
       res.status(409).json({ error: `Receipt number "${receipt_number}" already exists.` });
@@ -2004,16 +2415,26 @@ export function createApiRouter(): Router {
   router.put('/finance/:id', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM finance_payments WHERE id = ?').get(id) as
-      | { id: number; student_id: number; receipt_number: string }
+      | { id: number; student_id: number; receipt_number: string; payment_category?: string }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Payment receipt not found.' });
       return;
     }
 
-    const { receipt_number, student_id, term_year, amount_paid, payment_method, payment_date, notes } = req.body ?? {};
+    const {
+      receipt_number,
+      student_id,
+      term_year,
+      payment_category,
+      amount_paid,
+      payment_method,
+      payment_date,
+      notes,
+    } = req.body ?? {};
     const sid = Number(student_id ?? existing.student_id);
     const amount = Math.round(Number(amount_paid) || 0);
+    const category = normalizePaymentCategory(payment_category ?? existing.payment_category);
     if (!receipt_number || amount <= 0 || !['Cash', 'Mobile Money', 'Bank Deposit'].includes(payment_method)) {
       res.status(400).json({ error: 'Invalid payment fields.' });
       return;
@@ -2023,12 +2444,13 @@ export function createApiRouter(): Router {
     try {
       db.prepare(
         `UPDATE finance_payments
-         SET receipt_number = ?, student_id = ?, term_year = ?, amount_paid = ?, payment_method = ?, payment_date = ?, notes = ?
+         SET receipt_number = ?, student_id = ?, term_year = ?, payment_category = ?, amount_paid = ?, payment_method = ?, payment_date = ?, notes = ?
          WHERE id = ?`
       ).run(
         String(receipt_number).trim(),
         sid,
         String(term_year || 'Term 1 2027').trim(),
+        category,
         amount,
         payment_method,
         String(payment_date || new Date().toISOString().slice(0, 10)),
@@ -2048,7 +2470,7 @@ export function createApiRouter(): Router {
         action: 'UPDATE_PAYMENT',
         module: 'finance',
         target_id: String(receipt_number).trim(),
-        details: `Updated fee receipt ${String(receipt_number).trim()} to UGX ${amount.toLocaleString('en-UG')}.`,
+        details: `Updated receipt ${String(receipt_number).trim()} (${getAccountNameForCategory(category)}) to UGX ${amount.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
       });
 
@@ -2058,15 +2480,17 @@ export function createApiRouter(): Router {
         .prepare(
           `SELECT fp.*, s.full_name AS student_name, s.admission_number, s.fee_balance AS student_balance,
                   ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                  COALESCE((SELECT SUM(fp2.amount_paid) FROM finance_payments fp2 WHERE fp2.student_id = s.id), 0) AS total_paid,
+                  (${STUDENT_CYCLE_PAID_SQL}) AS total_paid,
                   TRIM(c.class_name || ' ' || c.stream) AS class_label
            FROM finance_payments fp
            JOIN students s ON s.id = fp.student_id
            JOIN classes c ON c.id = s.class_id
            WHERE fp.id = ?`
         )
-        .get(id);
-      res.json({ payment: updated });
+        .get(id) as Record<string, unknown>;
+      res.json({
+        payment: { ...updated, account_name: getAccountNameForCategory(updated.payment_category as string | undefined) },
+      });
     } catch {
       db.exec('ROLLBACK');
       res.status(409).json({ error: 'Duplicate receipt number or invalid student.' });
@@ -2524,8 +2948,12 @@ export function createApiRouter(): Router {
         `SELECT s.id, s.admission_number, s.full_name, s.guardian_name, s.guardian_phone,
                 TRIM(c.class_name || ' ' || c.stream) AS class_label,
                 COALESCE(s.section_type, 'Day') AS section_type,
+                s.custom_fee,
+                COALESCE(s.arrears_balance, 0) AS arrears_balance,
+                COALESCE(s.fee_notes, '') AS fee_notes,
+                ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
                 ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid,
+                (${STUDENT_CYCLE_PAID_SQL}) AS total_paid,
                 s.fee_balance
          FROM students s
          JOIN classes c ON c.id = s.class_id
@@ -2546,6 +2974,22 @@ export function createApiRouter(): Router {
          ORDER BY total DESC`
       )
       .all();
+
+    const rawByCategory = db
+      .prepare(
+        `SELECT COALESCE(payment_category, 'Tuition Fees') AS payment_category,
+                COUNT(*) AS tx_count,
+                COALESCE(SUM(amount_paid), 0) AS total
+         FROM finance_payments
+         GROUP BY COALESCE(payment_category, 'Tuition Fees')
+         ORDER BY total DESC`
+      )
+      .all() as Array<{ payment_category: string; tx_count: number; total: number }>;
+
+    const incomeByCategory = rawByCategory.map((c) => ({
+      ...c,
+      account_name: getAccountNameForCategory(c.payment_category),
+    }));
 
     const incomeByClass = db
       .prepare(
@@ -2572,12 +3016,22 @@ export function createApiRouter(): Router {
 
     const totalIncome = (db.prepare('SELECT COALESCE(SUM(amount_paid), 0) AS total FROM finance_payments').get() as { total: number }).total;
     const totalExpenses = (db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses').get() as { total: number }).total;
+    const totalExpectedFees = (
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(${STUDENT_TOTAL_FEE_SQL}), 0) AS total
+           FROM students s JOIN classes c ON c.id = s.class_id WHERE s.status = 'Active'`
+        )
+        .get() as { total: number }
+    ).total;
 
     res.json({
       total_income: totalIncome,
+      total_expected_fees: totalExpectedFees,
       total_expenses: totalExpenses,
       net_surplus: totalIncome - totalExpenses,
       income_by_method: incomeByMethod,
+      income_by_category: incomeByCategory,
       income_by_class: incomeByClass,
       expenses_by_category: expensesByCategory,
     });
@@ -2974,6 +3428,95 @@ export function createApiRouter(): Router {
     }
   });
 
+  router.get('/finance/term-rollovers', requireAuth, requirePermission('finance'), (_req, res) => {
+    const rollovers = db.prepare('SELECT * FROM term_rollovers ORDER BY id DESC LIMIT 50').all();
+    res.json({ rollovers });
+  });
+
+  router.post('/finance/advance-term', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
+    const { target_term_id, term_label, clear_custom_fee } = req.body ?? {};
+
+    let resolvedLabel = typeof term_label === 'string' && term_label.trim() ? term_label.trim() : '';
+    const tid = target_term_id ? Number(target_term_id) : null;
+
+    db.exec('BEGIN');
+    try {
+      if (tid && Number.isInteger(tid)) {
+        const termRow = db
+          .prepare('SELECT id, term_name, academic_year FROM school_terms WHERE id = ?')
+          .get(tid) as { id: number; term_name: string; academic_year: string } | undefined;
+        if (!termRow) {
+          db.exec('ROLLBACK');
+          res.status(404).json({ error: 'Target term not found.' });
+          return;
+        }
+        db.exec("UPDATE school_terms SET status = 'Inactive'");
+        db.prepare("UPDATE school_terms SET status = 'Active' WHERE id = ?").run(tid);
+        if (!resolvedLabel) {
+          resolvedLabel = `${termRow.term_name} ${termRow.academic_year}`;
+        }
+      }
+
+      if (!resolvedLabel) {
+        const activeTerm = db
+          .prepare("SELECT term_name, academic_year FROM school_terms WHERE status = 'Active' ORDER BY id DESC LIMIT 1")
+          .get() as { term_name: string; academic_year: string } | undefined;
+        resolvedLabel = activeTerm ? `${activeTerm.term_name} ${activeTerm.academic_year}` : 'Next Term 2027';
+      }
+
+      const activeStudents = db
+        .prepare("SELECT id FROM students WHERE status = 'Active'")
+        .all() as Array<{ id: number }>;
+
+      let totalCarriedArrears = 0;
+      let newExpectedTotal = 0;
+      for (const stu of activeStudents) {
+        const { arrearsCarried } = rollForwardStudentAccount(db, stu.id, {
+          clearCustomFee: Boolean(clear_custom_fee),
+        });
+        totalCarriedArrears += arrearsCarried;
+        newExpectedTotal += recalculateStudentBalance(db, stu.id);
+      }
+
+      const rollRes = db
+        .prepare(
+          `INSERT INTO term_rollovers (term_year, rolled_students, total_arrears_carried, total_new_fees_demanded, executed_by)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(
+          resolvedLabel,
+          activeStudents.length,
+          totalCarriedArrears,
+          newExpectedTotal,
+          req.authUser!.full_name
+        );
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'ADVANCE_TERM_ROLLOVER',
+        module: 'finance',
+        target_id: resolvedLabel,
+        details: `Rolled over ${activeStudents.length} active student(s) to ${resolvedLabel}. Arrears carried: UGX ${totalCarriedArrears.toLocaleString('en-UG')}. New expected fee total: UGX ${newExpectedTotal.toLocaleString('en-UG')}.`,
+        ip_address: getClientIp(req),
+      });
+
+      db.exec('COMMIT');
+
+      const rollover = db.prepare('SELECT * FROM term_rollovers WHERE id = ?').get(Number(rollRes.lastInsertRowid));
+      res.status(201).json({
+        rollover,
+        students_rolled: activeStudents.length,
+        total_carried_arrears: totalCarriedArrears,
+        new_expected_total: newExpectedTotal,
+      });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to roll student balances into the next term.' });
+    }
+  });
+
   // ---------------- EXTENDED FINANCE & EXPENSE REPORTS ----------------
 
   router.get('/reports/finance-collection', requireAuth, requirePermission('reports_finance'), (req, res) => {
@@ -2981,45 +3524,46 @@ export function createApiRouter(): Router {
     const date = typeof req.query.date === 'string' && req.query.date ? req.query.date : new Date().toISOString().slice(0, 10);
     const termYear = typeof req.query.term_year === 'string' && req.query.term_year ? req.query.term_year : 'Term 1 2027';
     const year = typeof req.query.year === 'string' && req.query.year ? req.query.year : '2027';
+    const category = typeof req.query.payment_category === 'string' ? req.query.payment_category.trim() : '';
 
-    let whereSql = '';
-    let param = '';
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
     if (mode === 'daily') {
-      whereSql = 'WHERE fp.payment_date = ?';
-      param = date;
+      clauses.push('fp.payment_date = ?');
+      params.push(date);
     } else if (mode === 'term') {
-      whereSql = 'WHERE fp.term_year = ?';
-      param = termYear;
+      clauses.push('fp.term_year = ?');
+      params.push(termYear);
     } else {
-      whereSql = "WHERE strftime('%Y', fp.payment_date) = ? OR fp.term_year LIKE ?";
+      clauses.push("(strftime('%Y', fp.payment_date) = ? OR fp.term_year LIKE ?)");
+      params.push(year, `%${year}%`);
     }
 
-    const rows =
-      mode === 'annual'
-        ? db
-            .prepare(
-              `SELECT fp.*, s.full_name AS student_name, s.admission_number,
-                      TRIM(c.class_name || ' ' || c.stream) AS class_label
-               FROM finance_payments fp
-               JOIN students s ON s.id = fp.student_id
-               JOIN classes c ON c.id = s.class_id
-               ${whereSql}
-               ORDER BY fp.payment_date DESC, fp.id DESC`
-            )
-            .all(year, `%${year}%`)
-        : db
-            .prepare(
-              `SELECT fp.*, s.full_name AS student_name, s.admission_number,
-                      TRIM(c.class_name || ' ' || c.stream) AS class_label
-               FROM finance_payments fp
-               JOIN students s ON s.id = fp.student_id
-               JOIN classes c ON c.id = s.class_id
-               ${whereSql}
-               ORDER BY fp.payment_date DESC, fp.id DESC`
-            )
-            .all(param);
+    if (category && VALID_PAYMENT_CATEGORIES.has(category)) {
+      clauses.push("COALESCE(fp.payment_category, 'Tuition Fees') = ?");
+      params.push(category);
+    }
 
-    const totalCollected = (rows as Array<{ amount_paid: number }>).reduce((acc, r) => acc + r.amount_paid, 0);
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rawRows = db
+      .prepare(
+        `SELECT fp.*, s.full_name AS student_name, s.admission_number,
+                TRIM(c.class_name || ' ' || c.stream) AS class_label
+         FROM finance_payments fp
+         JOIN students s ON s.id = fp.student_id
+         JOIN classes c ON c.id = s.class_id
+         ${whereSql}
+         ORDER BY fp.payment_date DESC, fp.id DESC`
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    const rows = rawRows.map((r) => ({
+      ...r,
+      account_name: getAccountNameForCategory(r.payment_category as string | undefined),
+    }));
+
+    const totalCollected = (rawRows as Array<{ amount_paid: number }>).reduce((acc, r) => acc + r.amount_paid, 0);
     res.json({ rows, total_collected: totalCollected });
   });
 
@@ -3185,7 +3729,7 @@ export function createApiRouter(): Router {
   });
 
   router.post('/academics/promote', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
-    const { student_ids, target_class_id } = req.body ?? {};
+    const { student_ids, target_class_id, carry_forward_balance, preserve_custom_fee } = req.body ?? {};
     const targetId = Number(target_class_id);
     if (!Array.isArray(student_ids) || student_ids.length === 0 || !Number.isInteger(targetId)) {
       res.status(400).json({ error: 'Select at least one student and a target class.' });
@@ -3200,11 +3744,18 @@ export function createApiRouter(): Router {
       return;
     }
 
+    const shouldCarryForward = carry_forward_balance !== false;
+    const shouldKeepCustomFee = Boolean(preserve_custom_fee);
     const ids = student_ids.map(Number).filter(Number.isInteger);
     db.exec('BEGIN');
     try {
       const updateStmt = db.prepare('UPDATE students SET class_id = ? WHERE id = ?');
+      let totalArrearsCarried = 0;
       for (const sid of ids) {
+        if (shouldCarryForward) {
+          const carried = rollForwardStudentAccount(db, sid, { clearCustomFee: !shouldKeepCustomFee });
+          totalArrearsCarried += carried.arrearsCarried;
+        }
         updateStmt.run(targetId, sid);
         recalculateStudentBalance(db, sid);
       }
@@ -3216,11 +3767,15 @@ export function createApiRouter(): Router {
         action: 'PROMOTE_STUDENTS',
         module: 'academics',
         target_id: String(targetId),
-        details: `Promoted ${ids.length} student(s) to ${targetClass.class_name} ${targetClass.stream}.`,
+        details: `Promoted ${ids.length} student(s) to ${targetClass.class_name} ${targetClass.stream}${shouldCarryForward ? ` (carried forward UGX ${totalArrearsCarried.toLocaleString('en-UG')} arrears + new class fees)` : ''}.`,
         ip_address: getClientIp(req),
       });
       db.exec('COMMIT');
-      res.json({ promoted_count: ids.length, target_class: `${targetClass.class_name} ${targetClass.stream}`.trim() });
+      res.json({
+        promoted_count: ids.length,
+        target_class: `${targetClass.class_name} ${targetClass.stream}`.trim(),
+        arrears_carried: totalArrearsCarried,
+      });
     } catch {
       db.exec('ROLLBACK');
       res.status(500).json({ error: 'Failed to promote students.' });
@@ -3238,11 +3793,14 @@ export function createApiRouter(): Router {
       .prepare(
         `SELECT s.id, s.admission_number, s.full_name, s.gender, s.date_of_birth,
                 s.class_id, TRIM(c.class_name || ' ' || c.stream) AS class_label,
-                s.section_type, s.include_lunch, s.include_uniform, s.include_admission,
+                COALESCE(s.section_type, 'Day') AS section_type,
+                s.include_lunch, s.include_uniform, s.include_admission,
+                s.custom_fee, COALESCE(s.arrears_balance, 0) AS arrears_balance, COALESCE(s.fee_notes, '') AS fee_notes,
                 s.guardian_name, s.guardian_phone, s.admission_date, s.passport_photo,
                 s.fee_balance, s.status,
+                ${STUDENT_CURRENT_TERM_FEE_SQL} AS current_term_fee,
                 ${STUDENT_TOTAL_FEE_SQL} AS termly_fee,
-                COALESCE((SELECT SUM(fp.amount_paid) FROM finance_payments fp WHERE fp.student_id = s.id), 0) AS total_paid,
+                (${STUDENT_CYCLE_PAID_SQL}) AS total_paid,
                 st.full_name AS class_teacher_name,
                 (SELECT COUNT(*) FROM students s2 WHERE s2.class_id = s.class_id AND s2.status = 'Active') AS class_size
          FROM students s
@@ -3265,6 +3823,7 @@ export function createApiRouter(): Router {
       date_of_birth: studentRow.date_of_birth,
       class_id: studentRow.class_id,
       class_label: studentRow.class_label,
+      section_type: studentRow.section_type,
       guardian_name: studentRow.guardian_name,
       guardian_phone: studentRow.guardian_phone,
       admission_date: studentRow.admission_date,
@@ -3272,6 +3831,10 @@ export function createApiRouter(): Router {
       fee_balance: showFees ? studentRow.fee_balance : 0,
       total_paid: showFees ? studentRow.total_paid : 0,
       termly_fee: showFees ? studentRow.termly_fee : 0,
+      current_term_fee: showFees ? studentRow.current_term_fee : 0,
+      custom_fee: showFees ? studentRow.custom_fee : null,
+      arrears_balance: showFees ? studentRow.arrears_balance : 0,
+      fee_notes: showFees ? studentRow.fee_notes : '',
       status: studentRow.status,
     };
 
@@ -3383,7 +3946,7 @@ export function createApiRouter(): Router {
         ? 'Focused candidate. Continue working closely with teachers toward UNEB PLE.'
         : 'Promising term performance. Prepare well for next term.',
       headteacher_name: 'Mr. Ssemakula David',
-      next_term_begins: '2026-09-07',
+      next_term_begins: '2027-05-24',
       class_position: `— / ${studentRow.class_size || 1}`,
       conduct: 'Good',
       updated_by: 'System',

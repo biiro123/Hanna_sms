@@ -30,7 +30,14 @@ interface ReportCardsViewProps {
   user: AuthUser;
 }
 
-const TERM_OPTIONS = ['Term 1 2026', 'Term 2 2026', 'Term 3 2026'];
+const TERM_OPTIONS = [
+  'Term 1 2027',
+  'Term 2 2027',
+  'Term 3 2027',
+  'Term 1 2026',
+  'Term 2 2026',
+  'Term 3 2026',
+];
 
 async function blobToEmbeddedJpeg(blob: Blob): Promise<EmbeddedJpegPhoto | null> {
   return new Promise((resolve) => {
@@ -89,7 +96,7 @@ export const ReportCardsView: React.FC<ReportCardsViewProps> = ({ user }) => {
   const [students, setStudents] = useState<Student[]>([]);
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('ALL');
   const [selectedStudentId, setSelectedStudentId] = useState<number>(0);
-  const [termYear, setTermYear] = useState<string>('Term 2 2026');
+  const [termYear, setTermYear] = useState<string>('Term 1 2027');
 
   const [reportData, setReportData] = useState<StudentReportCardResponse | null>(null);
   const [subjects, setSubjects] = useState<ReportCardSubjectRow[]>([]);
@@ -97,7 +104,7 @@ export const ReportCardsView: React.FC<ReportCardsViewProps> = ({ user }) => {
   const [classTeacherName, setClassTeacherName] = useState('');
   const [headteacherComment, setHeadteacherComment] = useState('');
   const [headteacherName, setHeadteacherName] = useState('');
-  const [nextTermBegins, setNextTermBegins] = useState('2026-09-07');
+  const [nextTermBegins, setNextTermBegins] = useState('2027-05-24');
   const [classPosition, setClassPosition] = useState('');
   const [conduct, setConduct] = useState('Very Good');
 
@@ -502,7 +509,7 @@ export const ReportCardsView: React.FC<ReportCardsViewProps> = ({ user }) => {
                   HANNA ISLAMIC PRIMARY SCHOOL
                 </h1>
                 <p className="text-xs sm:text-sm font-semibold text-slate-600">
-                  P.O BOX 1, BUTALEJA UGANDA &nbsp;|&nbsp; MOTTO: &ldquo;Discipline, Faith &amp; Excellence&rdquo;
+                  P.O BOX 1, BUTALEJA UGANDA &nbsp;|&nbsp; MOTTO: &ldquo;With Kuran We Live&rdquo;
                 </p>
                 <div className="pt-1.5">
                   <span className="inline-block rounded bg-[#0B63CE] px-4 py-1 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white">

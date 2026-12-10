@@ -9,6 +9,7 @@ interface ModalProps {
   maxWidthClass?: string;
   printable?: boolean;
   bodyClassName?: string;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -20,6 +21,7 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidthClass = 'max-w-xl',
   printable = false,
   bodyClassName = 'p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto overscroll-contain',
+  footer,
   children,
 }) => {
   useEffect(() => {
@@ -46,11 +48,11 @@ export const Modal: React.FC<ModalProps> = ({
     >
       <div className="no-print fixed inset-0" onClick={onClose} aria-hidden="true" />
       <div
-        className={`relative z-10 w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden ${
+        className={`relative z-10 w-full ${maxWidthClass} max-h-[88dvh] sm:max-h-[88dvh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden ${
           printable ? 'print:max-h-none print:border-0 print:shadow-none print:max-w-none print:rounded-none print:my-0' : ''
         }`}
       >
-        <div className="no-print shrink-0 flex items-start justify-between gap-4 px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-white">
+        <div className="no-print shrink-0 flex items-start justify-between gap-4 px-4 sm:px-5 py-3 border-b border-slate-200 bg-white">
           <div className="min-w-0">
             <h2 id="modal-title" className="font-display text-base font-bold text-slate-900 truncate">
               {title}
@@ -73,6 +75,11 @@ export const Modal: React.FC<ModalProps> = ({
         >
           {children}
         </div>
+        {footer && (
+          <div className="no-print shrink-0 border-t border-slate-200 bg-white px-4 sm:px-5 py-3 flex items-center justify-end gap-2">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1120" width="900" height="1120">
+  <defs>
+    <linearGradient id="hdrGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B4628"/>
+      <stop offset="55%" stop-color="#135332"/>
+      <stop offset="100%" stop-color="#0B63CE"/>
+    </linearGradient>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="900" height="1120" rx="18" fill="url(#bgGrad)" stroke="#CBD5E1" stroke-width="3"/>
+
+  <!-- Top Header Banner -->
+  <rect x="24" y="24" width="852" height="186" rx="14" fill="url(#hdrGrad)"/>
+  <circle cx="108" cy="116" r="54" fill="#FFFFFF" stroke="#FBBF24" stroke-width="4"/>
+  <path d="M96,95 A22,22 0 1,0 96,137 A17,17 0 1,1 96,95 Z" fill="#135332"/>
+  <circle cx="105" cy="116" r="4" fill="#135332"/>
+  <path d="M116,105 L133,111 L149,105 L145,127 L133,133 L120,127 Z" fill="#FEF3C7" stroke="#78350F" stroke-width="2.5"/>
+
+  <text x="515" y="76" font-family="sans-serif" font-size="31" font-weight="900" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.5">HANNA ISLAMIC PRIMARY SCHOOL</text>
+  <text x="515" y="108" font-family="sans-serif" font-size="16" font-weight="700" fill="#FDE68A" text-anchor="middle">MUHULA ROAD, NAMPOLOGOMA, BUTALEJA DISTRICT · P.O BOX 1, BUTALEJA</text>
+  <rect x="275" y="128" width="480" height="40" rx="8" fill="#FBBF24"/>
+  <text x="515" y="155" font-family="sans-serif" font-size="19" font-weight="900" fill="#0F172A" text-anchor="middle">OFFICIAL FEES STRUCTURE — ACADEMIC YEAR 2027</text>
+  <text x="515" y="192" font-family="sans-serif" font-size="14" font-weight="700" fill="#E0F2FE" text-anchor="middle">MOTTO: "WITH KURAN WE LIVE" · WHATSAPP (DIRECTOR): +256706280591</text>
+
+  <!-- Day Section Card -->
+  <rect x="36" y="236" width="828" height="390" rx="14" fill="#FFFFFF" stroke="#86EFAC" stroke-width="2.5"/>
+  <rect x="36" y="236" width="828" height="54" rx="14" fill="#135332"/>
+  <rect x="36" y="274" width="828" height="16" fill="#135332"/>
+  <text x="64" y="270" font-family="sans-serif" font-size="21" font-weight="900" fill="#FFFFFF">DAY SECTION (UGX PER TERM)</text>
+  <text x="836" y="270" font-family="sans-serif" font-size="14" font-weight="700" fill="#A7F3D0" text-anchor="end">Zero Hidden Charges</text>
+
+  <g font-family="sans-serif" font-size="18" fill="#0F172A">
+    <text x="68" y="328" font-weight="700">1. Nursery (Baby Class, Middle Class, Top Class)</text>
+    <text x="832" y="328" font-weight="900" fill="#135332" text-anchor="end">UGX 100,000</text>
+    <line x1="64" y1="342" x2="836" y2="342" stroke="#E2E8F0"/>
+
+    <text x="68" y="374" font-weight="700">2. Primary 1 – Primary 3 (P.1 – P.3)</text>
+    <text x="832" y="374" font-weight="900" fill="#135332" text-anchor="end">UGX 120,000</text>
+    <line x1="64" y1="388" x2="836" y2="388" stroke="#E2E8F0"/>
+
+    <text x="68" y="420" font-weight="700">3. Primary 4 – Primary 6 (P.4 – P.6)</text>
+    <text x="832" y="420" font-weight="900" fill="#135332" text-anchor="end">UGX 150,000</text>
+    <line x1="64" y1="434" x2="836" y2="434" stroke="#E2E8F0"/>
+
+    <text x="68" y="466" font-weight="700">4. Primary Seven (P.7 Candidate Class)</text>
+    <text x="832" y="466" font-weight="900" fill="#135332" text-anchor="end">UGX 180,000</text>
+    <line x1="64" y1="480" x2="836" y2="480" stroke="#E2E8F0"/>
+
+    <text x="68" y="512" font-weight="700">5. Lunch Fee (Optional Day Meals)</text>
+    <text x="832" y="512" font-weight="900" fill="#0B63CE" text-anchor="end">UGX 80,000</text>
+    <line x1="64" y1="526" x2="836" y2="526" stroke="#E2E8F0"/>
+
+    <text x="68" y="558" font-weight="700">6. Official School Uniform Fee</text>
+    <text x="832" y="558" font-weight="900" fill="#0B63CE" text-anchor="end">UGX 50,000</text>
+    <line x1="64" y1="572" x2="836" y2="572" stroke="#E2E8F0"/>
+
+    <text x="68" y="604" font-weight="700">7. Registration / Admission Fee (New Learners)</text>
+    <text x="832" y="604" font-weight="900" fill="#0B63CE" text-anchor="end">UGX 20,000</text>
+  </g>
+
+  <!-- Boarding Section Card -->
+  <rect x="36" y="646" width="828" height="240" rx="14" fill="#FFFFFF" stroke="#93C5FD" stroke-width="2.5"/>
+  <rect x="36" y="646" width="828" height="54" rx="14" fill="#0B63CE"/>
+  <rect x="36" y="684" width="828" height="16" fill="#0B63CE"/>
+  <text x="64" y="680" font-family="sans-serif" font-size="21" font-weight="900" fill="#FFFFFF">BOARDING SECTION (UGX PER TERM)</text>
+  <text x="836" y="680" font-family="sans-serif" font-size="14" font-weight="700" fill="#DBEAFE" text-anchor="end">Full Care &amp; Tahfiz</text>
+
+  <g font-family="sans-serif" font-size="18" fill="#0F172A">
+    <text x="68" y="738" font-weight="700">1. Nursery to Primary 6 (P.6)</text>
+    <text x="832" y="738" font-weight="900" fill="#0B63CE" text-anchor="end">UGX 400,000</text>
+    <line x1="64" y1="752" x2="836" y2="752" stroke="#E2E8F0"/>
+
+    <text x="68" y="788" font-weight="700">2. Primary Seven (P.7 Candidate Class)</text>
+    <text x="832" y="788" font-weight="900" fill="#0B63CE" text-anchor="end">UGX 450,000</text>
+    <line x1="64" y1="802" x2="836" y2="802" stroke="#E2E8F0"/>
+
+    <text x="68" y="842" font-weight="700">3. Tahfiz (Quran Memorization Program)</text>
+    <text x="832" y="842" font-weight="900" fill="#0B63CE" text-anchor="end">UGX 400,000</text>
+  </g>
+
+  <!-- Zero Hidden Levies Guarantee -->
+  <rect x="36" y="908" width="828" height="106" rx="12" fill="#FEF3C7" stroke="#F59E0B" stroke-width="2.5"/>
+  <text x="450" y="944" font-family="sans-serif" font-size="19" font-weight="900" fill="#78350F" text-anchor="middle">PARENT FEE GUARANTEE FOR 2027:</text>
+  <text x="450" y="974" font-family="sans-serif" font-size="16.5" font-weight="800" fill="#92400E" text-anchor="middle">NO SCHOOL REQUIREMENTS · NO EXAM FEES · NO TEST FEES · NO DEVELOPMENT FEES</text>
+  <text x="450" y="1000" font-family="sans-serif" font-size="14" font-weight="700" fill="#78350F" text-anchor="middle">Flexible Payment Installments · Instant Official Bursary Receipts</text>
+
+  <!-- Footer -->
+  <rect x="36" y="1032" width="828" height="62" rx="10" fill="#0F172A"/>
+  <text x="450" y="1060" font-family="sans-serif" font-size="14.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">Apply Online Today or Visit Muhula Road, Nampologoma, Butaleja</text>
+  <text x="450" y="1082" font-family="sans-serif" font-size="13" font-weight="600" fill="#93C5FD" text-anchor="middle">Email: biiroasadi804@gmail.com · TikTok: @hannaislamic2017 · Tel: +256706280591</text>
+</svg>

@@ -576,7 +576,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <footer className="no-print bg-[#14171A] text-white h-10 flex items-center overflow-hidden border-t border-slate-800 marquee-wrapper">
           <div className="w-full overflow-hidden">
             <p className="animate-hanna-marquee text-xs sm:text-sm tracking-wide px-4">
-              © 2026 Hanna Islamic Primary School Management System &nbsp;|&nbsp; Designed by{' '}
+              © 2027 Hanna Islamic Primary School Management System &nbsp;|&nbsp; Designed by{' '}
               <strong className="font-bold">ENGINEER BIIRO ASADI</strong> &nbsp;|&nbsp; Email:{' '}
               <a
                 href="mailto:biiroasadi804@gmail.com"

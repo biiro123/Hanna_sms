@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   CreditCard,
   Eye,
+  FileDown,
   Pencil,
   Plus,
   Printer,
@@ -13,7 +15,9 @@ import {
 } from 'lucide-react';
 import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
+import { downloadStudentIdCardPdf } from '../shared/idCardPdf.ts';
 import {
+  FEES_2027,
   hasPermission,
   type AcademicMark,
   type AuthUser,
@@ -93,6 +97,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('');
@@ -113,13 +118,22 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   } | null>(null);
 
   const [idCardStudent, setIdCardStudent] = useState<Student | null>(null);
+  const [exportingIdPdf, setExportingIdPdf] = useState(false);
 
   // Form fields
   const [admissionNumber, setAdmissionNumber] = useState('');
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState<'Male' | 'Female'>('Female');
-  const [dateOfBirth, setDateOfBirth] = useState('2014-05-15');
+  const [dateOfBirth, setDateOfBirth] = useState('2015-05-15');
   const [classId, setClassId] = useState('');
+  const [sectionType, setSectionType] = useState<'Day' | 'Boarding'>('Day');
+  const [includeLunch, setIncludeLunch] = useState(true);
+  const [includeUniform, setIncludeUniform] = useState(false);
+  const [includeAdmission, setIncludeAdmission] = useState(true);
+  const [customFee, setCustomFee] = useState('');
+  const [arrearsBalance, setArrearsBalance] = useState('0');
+  const [feeNotes, setFeeNotes] = useState('');
+  const [carryForwardOnClassChange, setCarryForwardOnClassChange] = useState(true);
   const [guardianName, setGuardianName] = useState('');
   const [guardianPhone, setGuardianPhone] = useState('+256 ');
   const [admissionDate, setAdmissionDate] = useState(new Date().toISOString().slice(0, 10));
@@ -175,8 +189,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setAdmissionNumber('');
     setFullName('');
     setGender('Female');
-    setDateOfBirth('2014-05-15');
+    setDateOfBirth('2015-05-15');
     setClassId(classes[classes.length - 1]?.id ? String(classes[classes.length - 1].id) : '');
+    setSectionType('Day');
+    setIncludeLunch(true);
+    setIncludeUniform(false);
+    setIncludeAdmission(true);
+    setCustomFee('');
+    setArrearsBalance('0');
+    setFeeNotes('');
+    setCarryForwardOnClassChange(true);
     setGuardianName('');
     setGuardianPhone('+256 772 ');
     setAdmissionDate(new Date().toISOString().slice(0, 10));
@@ -201,6 +223,14 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setGender(s.gender);
     setDateOfBirth(s.date_of_birth);
     setClassId(String(s.class_id));
+    setSectionType(s.section_type === 'Boarding' ? 'Boarding' : 'Day');
+    setIncludeLunch(Boolean(s.include_lunch));
+    setIncludeUniform(Boolean(s.include_uniform));
+    setIncludeAdmission(Boolean(s.include_admission));
+    setCustomFee(s.custom_fee !== null && s.custom_fee !== undefined ? String(s.custom_fee) : '');
+    setArrearsBalance(String(s.arrears_balance ?? 0));
+    setFeeNotes(s.fee_notes ?? '');
+    setCarryForwardOnClassChange(true);
     setGuardianName(s.guardian_name);
     setGuardianPhone(s.guardian_phone);
     setAdmissionDate(s.admission_date);
@@ -247,30 +277,49 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setSuccessMsg(null);
     setSaving(true);
     try {
-      const payload = {
-        admission_number: admissionNumber.trim(),
-        full_name: fullName,
+      const payload: Record<string, unknown> = {
+        admission_number: editing ? admissionNumber.trim() : admissionNumber.trim() || 'AUTO',
+        full_name: fullName.trim(),
         gender,
         date_of_birth: dateOfBirth,
         class_id: Number(classId),
-        guardian_name: guardianName,
-        guardian_phone: guardianPhone,
+        section_type: sectionType,
+        include_lunch: sectionType === 'Day' && includeLunch,
+        include_uniform: includeUniform,
+        include_admission: includeAdmission,
+        guardian_name: guardianName.trim(),
+        guardian_phone: guardianPhone.trim(),
         admission_date: admissionDate,
         passport_photo: passportPhoto,
         status,
       };
+      if (isFinanceAuthorized) {
+        payload.custom_fee = customFee.trim() === '' ? null : Number(customFee);
+        payload.arrears_balance = arrearsBalance.trim() === '' ? 0 : Number(arrearsBalance);
+        payload.fee_notes = feeNotes.trim();
+        if (editing && Number(classId) !== editing.class_id) {
+          payload.carry_forward_balance = carryForwardOnClassChange;
+        }
+      }
       if (editing) {
-        await apiFetch(`/api/students/${editing.id}`, {
+        const res = await apiFetch<{ student: Student }>(`/api/students/${editing.id}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         });
+        setSuccessMsg(
+          `Student ${res.student.full_name} (${res.student.admission_number}) has been updated successfully.`
+        );
       } else {
-        await apiFetch('/api/students', {
+        const res = await apiFetch<{ student: Student }>('/api/students', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        setSuccessMsg(
+          `Student ${res.student.full_name} (${res.student.admission_number}) has been registered successfully.`
+        );
       }
       setModalOpen(false);
       await loadData();
@@ -355,6 +404,23 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         <div className="no-print rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
       )}
 
+      {successMsg && (
+        <div className="no-print rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+            <span>{successMsg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg(null)}
+            className="p-1 rounded hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+            aria-label="Dismiss message"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Responsive Table */}
       <div className="no-print rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="overflow-x-auto">
@@ -409,7 +475,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                         {s.full_name}
                       </button>
                       <p className="text-xs text-slate-500">
-                        {s.gender} · DOB {s.date_of_birth}
+                        {s.gender} · {s.section_type || 'Day'} Section · DOB {s.date_of_birth}
                       </p>
                     </td>
                     <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{s.class_label}</td>
@@ -428,6 +494,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                         </p>
                         <p className="font-mono text-xs text-slate-500 tabular-nums">
                           Paid {formatUgx(s.total_paid)}
+                          {s.custom_fee !== null && s.custom_fee !== undefined ? ' · Negotiated' : ''}
+                          {(s.arrears_balance ?? 0) > 0 ? ` · Arrears ${formatUgx(s.arrears_balance)}` : ''}
                         </p>
                       </td>
                     )}
@@ -495,8 +563,27 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         subtitle="Upload student passport photo (JPG/PNG/WebP). Student ID is automatically generated."
         maxWidthClass="max-w-2xl"
         onClose={() => setModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="student-form"
+              disabled={saving || uploadingPhoto}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : editing ? 'Save Changes' : 'Register Student'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="student-form" onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -554,7 +641,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   required={Boolean(editing)}
                   value={admissionNumber}
                   onChange={(e) => setAdmissionNumber(e.target.value)}
-                  placeholder={generatingId ? 'Generating ID...' : 'Auto-generated (e.g. HMS/2026/017)'}
+                  placeholder={generatingId ? 'Generating ID...' : 'Auto-generated (e.g. HMS/2027/017)'}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
                 />
                 {!editing && (
@@ -572,7 +659,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
               <input
                 type="text"
                 required
@@ -584,7 +671,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Gender</label>
               <select
@@ -607,7 +694,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Class & Stream</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Class &amp; Stream</label>
               <select
                 required
                 value={classId}
@@ -622,11 +709,116 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 ))}
               </select>
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Section</label>
+              <select
+                value={sectionType}
+                onChange={(e) => setSectionType(e.target.value as 'Day' | 'Boarding')}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              >
+                <option value="Day">Day Section</option>
+                <option value="Boarding">Boarding Section</option>
+              </select>
+            </div>
           </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-wrap gap-4 text-xs text-slate-700">
+            {sectionType === 'Day' && (
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeLunch}
+                  onChange={(e) => setIncludeLunch(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                />
+                <span>Include Lunch ({formatUgx(FEES_2027.LUNCH_FEE)})</span>
+              </label>
+            )}
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeUniform}
+                onChange={(e) => setIncludeUniform(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+              />
+              <span>Include Uniform ({formatUgx(FEES_2027.UNIFORM_FEE)})</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeAdmission}
+                onChange={(e) => setIncludeAdmission(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+              />
+              <span>Admission / Reg. Fee ({formatUgx(FEES_2027.ADMISSION_FEE)})</span>
+            </label>
+          </div>
+
+          {isFinanceAuthorized && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 space-y-3">
+              <p className="text-xs font-bold text-blue-900">
+                Director / Bursar Fee Override &amp; Arrears Balance
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Negotiated Termly Fee (UGX)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5000}
+                    value={customFee}
+                    onChange={(e) => setCustomFee(e.target.value)}
+                    placeholder="Leave blank for standard"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-mono focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Brought-Forward Arrears (UGX)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1000}
+                    value={arrearsBalance}
+                    onChange={(e) => setArrearsBalance(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-mono focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Negotiation / Fee Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={feeNotes}
+                    onChange={(e) => setFeeNotes(e.target.value)}
+                    placeholder="e.g. Approved by Director"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+              </div>
+              {editing && Number(classId) !== editing.class_id && (
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-blue-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={carryForwardOnClassChange}
+                    onChange={(e) => setCarryForwardOnClassChange(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                  />
+                  <span>
+                    Carry forward current unpaid balance ({formatUgx(editing.fee_balance)}) onto new class fees
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Guardian Full Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Guardian Full Name *</label>
               <input
                 type="text"
                 required
@@ -637,7 +829,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Guardian Phone</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Guardian Phone *</label>
               <input
                 type="text"
                 required
@@ -671,23 +863,6 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 <option value="Inactive">Inactive</option>
               </select>
             </div>
-          </div>
-
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || uploadingPhoto}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Saving...' : editing ? 'Save Changes' : 'Register Student'}
-            </button>
           </div>
         </form>
       </Modal>
@@ -839,12 +1014,45 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         )}
       </Modal>
 
-      {/* Printable Student ID Card Modal */}
+      {/* Printable Student ID Card Modal (Emerald Green) */}
       <Modal
         open={Boolean(idCardStudent)}
         title="Student Identity Card"
         subtitle="Hanna Islamic Primary School · P.O Box 1, Butaleja, Uganda"
         onClose={() => setIdCardStudent(null)}
+        footer={
+          idCardStudent ? (
+            <>
+              <button
+                type="button"
+                disabled={exportingIdPdf}
+                onClick={async () => {
+                  setExportingIdPdf(true);
+                  try {
+                    const blob = idCardStudent.passport_photo
+                      ? await apiFetchBlob(idCardStudent.passport_photo).catch(() => null)
+                      : null;
+                    await downloadStudentIdCardPdf(idCardStudent, blob);
+                  } finally {
+                    setExportingIdPdf(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#135332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0E4026] disabled:opacity-60 cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>{exportingIdPdf ? 'Generating PDF...' : 'Export PDF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-900 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print ID Card</span>
+              </button>
+            </>
+          ) : undefined
+        }
       >
         {idCardStudent && (
           <div className="space-y-4">
@@ -876,7 +1084,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   </p>
                   <p className="font-mono font-semibold text-blue-700">{idCardStudent.admission_number}</p>
                   <p className="font-semibold text-slate-800 uppercase">
-                    Class: {idCardStudent.class_label}
+                    Class: {idCardStudent.class_label} · {idCardStudent.section_type || 'Day'}
                   </p>
                   <p className="text-slate-600">
                     {idCardStudent.gender} · Guardian: {idCardStudent.guardian_name}
@@ -887,19 +1095,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
               <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 flex items-center justify-between text-[11px] text-slate-600">
                 <span>Status: {idCardStudent.status}</span>
-                <span>Valid {new Date().getFullYear()} Academic Year</span>
+                <span>Valid 2027/2028 Academic Year</span>
               </div>
-            </div>
-
-            <div className="no-print flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#135332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0E4026] cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print ID Card</span>
-              </button>
             </div>
           </div>
         )}

@@ -3,6 +3,8 @@ import { Download, FileText, Printer } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
 import {
+  PAYMENT_ACCOUNT_META,
+  getAccountNameForCategory,
   hasPermission,
   type AuthUser,
   type FinancePayment,
@@ -40,9 +42,16 @@ interface DefaulterRow {
 
 interface FinancialStatement {
   total_income: number;
+  total_expected_fees?: number;
   total_expenses: number;
   net_surplus: number;
   income_by_method: Array<{ payment_method: string; tx_count: number; total: number }>;
+  income_by_category?: Array<{
+    payment_category: string;
+    account_name: string;
+    tx_count: number;
+    total: number;
+  }>;
   income_by_class: Array<{ class_label: string; collected: number }>;
   expenses_by_category: Array<{ category: string; item_count: number; total: number }>;
 }
@@ -76,8 +85,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   // Filters
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
-  const [selectedTermYear, setSelectedTermYear] = useState('Term 2 2026');
-  const [selectedYear, setSelectedYear] = useState('2026');
+  const [selectedTermYear, setSelectedTermYear] = useState('Term 1 2027');
+  const [selectedYear, setSelectedYear] = useState('2027');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [balanceFilter, setBalanceFilter] = useState('pending');
@@ -127,6 +137,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         if (activeReport === 'daily') params.set('date', selectedDate);
         else if (activeReport === 'term') params.set('term_year', selectedTermYear);
         else params.set('year', selectedYear);
+        if (categoryFilter) params.set('payment_category', categoryFilter);
 
         const res = await apiFetch<{ rows: FinancePayment[]; total_collected: number }>(
           `/api/reports/finance-collection?${params.toString()}`
@@ -174,6 +185,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     selectedDate,
     selectedTermYear,
     selectedYear,
+    categoryFilter,
     selectedStudentId,
     classFilter,
     balanceFilter,
@@ -191,17 +203,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
     if (activeReport === 'daily' || activeReport === 'term' || activeReport === 'annual') {
       filename = `hanna_sms_finance_${activeReport}.csv`;
-      const header = 'Receipt No,Student Name,Class,Amount Paid,Payment Method,Date';
+      const header = 'Receipt No,Student Name,Class,Account / Category,Amount Paid,Payment Method,Date';
       const lines = collectionRows.map(
         (r) =>
-          `${r.receipt_number},"${r.student_name}","${r.class_label}",${r.amount_paid},"${r.payment_method}",${r.payment_date}`
+          `${r.receipt_number},"${r.student_name}","${r.class_label}","${r.account_name || getAccountNameForCategory(r.payment_category)}",${r.amount_paid},"${r.payment_method}",${r.payment_date}`
       );
-      csv = [header, ...lines, `,,Total Collected,${collectionTotal},,`, ''].join('\n');
+      csv = [header, ...lines, `,,,Total Collected,${collectionTotal},,`, ''].join('\n');
     } else if (activeReport === 'student-statement' && statementDetail) {
       filename = `hanna_sms_statement_${statementDetail.student.admission_number}.csv`;
-      const header = 'Receipt No,Term/Year,Payment Method,Date,Amount Paid (UGX)';
+      const header = 'Receipt No,Term/Year,Account / Category,Payment Method,Date,Amount Paid (UGX)';
       const lines = statementDetail.payments.map(
-        (p) => `${p.receipt_number},"${p.term_year}","${p.payment_method}",${p.payment_date},${p.amount_paid}`
+        (p) =>
+          `${p.receipt_number},"${p.term_year}","${p.account_name || getAccountNameForCategory(p.payment_category)}","${p.payment_method}",${p.payment_date},${p.amount_paid}`
       );
       csv = [
         `Student,"${statementDetail.student.full_name} (${statementDetail.student.admission_number})"`,
@@ -217,7 +230,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       filename = 'hanna_sms_profit_and_loss.csv';
       const lines = [
         'Section,Item,Count,Amount (UGX)',
-        ...profitLoss.income_by_method.map((i) => `Income,${i.payment_method},${i.tx_count},${i.total}`),
+        `Expected Tuition & Fees,Active Students Assessed,,${profitLoss.total_expected_fees ?? 0}`,
+        ...(profitLoss.income_by_category ?? []).map(
+          (c) => `Income Account,${c.account_name} (${c.payment_category}),${c.tx_count},${c.total}`
+        ),
+        ...profitLoss.income_by_method.map((i) => `Income Channel,${i.payment_method},${i.tx_count},${i.total}`),
         ...profitLoss.expenses_by_category.map((e) => `Expense,${e.category},${e.item_count},${e.total}`),
         `Summary,Net Operating Surplus,,${profitLoss.net_surplus}`,
       ];
@@ -263,7 +280,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const termOptions =
     terms.length > 0
       ? terms.map((t) => `${t.term_name} ${t.academic_year}`)
-      : ['Term 1 2026', 'Term 2 2026', 'Term 3 2026'];
+      : [
+          'Term 1 2027',
+          'Term 2 2027',
+          'Term 3 2027',
+          'Term 1 2026',
+          'Term 2 2026',
+          'Term 3 2026',
+        ];
 
   const periodDisplay =
     activeReport === 'daily'
@@ -357,27 +381,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           {/* DAILY / TERM / ANNUAL COLLECTION REPORTS */}
           {(activeReport === 'daily' || activeReport === 'term' || activeReport === 'annual') && (
             <>
-              <div className="no-print max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="no-print max-w-2xl rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
                 <label className="block text-xs font-bold text-slate-700 mb-2">
                   {activeReport === 'daily'
-                    ? 'Select Date'
+                    ? 'Select Date & Bursary Account'
                     : activeReport === 'term'
-                      ? 'Select Term'
-                      : 'Select Year'}
+                      ? 'Select Term & Bursary Account'
+                      : 'Select Year & Bursary Account'}
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {activeReport === 'daily' ? (
                     <input
                       type="date"
                       value={selectedDate}
                       onChange={(e) => setSelectedDate(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                      className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                     />
                   ) : activeReport === 'term' ? (
                     <select
                       value={selectedTermYear}
                       onChange={(e) => setSelectedTermYear(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                      className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                     >
                       {termOptions.map((t) => (
                         <option key={t} value={t}>
@@ -389,13 +413,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <select
                       value={selectedYear}
                       onChange={(e) => setSelectedYear(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                      className="flex-1 min-w-[140px] rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                     >
-                      <option value="2025">2025</option>
-                      <option value="2026">2026</option>
                       <option value="2027">2027</option>
+                      <option value="2026">2026</option>
+                      <option value="2025">2025</option>
                     </select>
                   )}
+                  <select
+                    aria-label="Filter by Bursary Account"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                  >
+                    <option value="">All Bursary Accounts</option>
+                    {PAYMENT_ACCOUNT_META.map((acc) => (
+                      <option key={acc.category} value={acc.category}>
+                        {acc.accountName} ({acc.category})
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     onClick={() => void loadReport()}
@@ -409,6 +446,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               <div className="space-y-3">
                 <p className="text-sm text-slate-700">
                   Report for: <strong className="font-bold text-slate-900">{periodDisplay}</strong>
+                  {categoryFilter && (
+                    <span className="ml-2 text-xs font-semibold text-[#0B63CE]">
+                      · {getAccountNameForCategory(categoryFilter)}
+                    </span>
+                  )}
                 </p>
 
                 <ExportButtons />
@@ -419,6 +461,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-700">
                         <th className="py-2.5 px-4">Student Name</th>
                         <th className="py-2.5 px-4">Class</th>
+                        <th className="py-2.5 px-4">Account / Category</th>
                         <th className="py-2.5 px-4 text-right">Amount Paid</th>
                         <th className="py-2.5 px-4">Payment Method</th>
                         <th className="py-2.5 px-4">Date</th>
@@ -427,13 +470,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {loading ? (
                         <tr>
-                          <td colSpan={5} className="py-8 text-center text-slate-500">
+                          <td colSpan={6} className="py-8 text-center text-slate-500">
                             Loading report...
                           </td>
                         </tr>
                       ) : collectionRows.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-8 text-center text-slate-500">
+                          <td colSpan={6} className="py-8 text-center text-slate-500">
                             No fee payments recorded for {periodDisplay}.
                           </td>
                         </tr>
@@ -445,6 +488,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               <span className="font-mono text-xs font-normal text-slate-500">({r.receipt_number})</span>
                             </td>
                             <td className="py-2.5 px-4 text-slate-700">{r.class_label}</td>
+                            <td className="py-2.5 px-4 text-xs">
+                              <span className="font-semibold text-slate-800 block">
+                                {r.account_name || getAccountNameForCategory(r.payment_category)}
+                              </span>
+                              <span className="text-slate-500">{r.payment_category || 'Tuition Fees'}</span>
+                            </td>
                             <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
                               {formatUgx(r.amount_paid)}
                             </td>
@@ -574,11 +623,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 <div className="py-8 text-center text-sm text-slate-500">Calculating Profit & Loss...</div>
               ) : (
                 <div className="space-y-6">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-b border-slate-200 pb-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 border-b border-slate-200 pb-6">
                     <div className="rounded-xl border border-slate-200 bg-emerald-50/40 p-4">
-                      <p className="text-xs text-slate-500">Total Tuition Income</p>
+                      <p className="text-xs text-slate-500">Grand Total Revenues Collected</p>
                       <p className="font-mono text-xl font-bold text-emerald-700 tabular-nums mt-1">
                         {formatUgx(profitLoss.total_income)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <p className="text-xs text-slate-500">Expected Money From Fees</p>
+                      <p className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
+                        {formatUgx(profitLoss.total_expected_fees ?? 0)}
                       </p>
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-amber-50/40 p-4">
@@ -598,6 +653,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       </p>
                     </div>
                   </div>
+
+                  {profitLoss.income_by_category && profitLoss.income_by_category.length > 0 && (
+                    <div>
+                      <h4 className="font-display text-sm font-bold text-slate-900 mb-2">
+                        Income by Bursary Account
+                      </h4>
+                      <table className="w-full text-left text-sm border border-slate-200">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+                          <tr>
+                            <th className="py-2 px-3">Account Name</th>
+                            <th className="py-2 px-3">Category</th>
+                            <th className="py-2 px-3 text-right">Receipts</th>
+                            <th className="py-2 px-3 text-right">Total (UGX)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {profitLoss.income_by_category.map((acc) => (
+                            <tr key={acc.payment_category}>
+                              <td className="py-2 px-3 font-medium text-slate-800">{acc.account_name}</td>
+                              <td className="py-2 px-3 text-xs text-slate-600">{acc.payment_category}</td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums">{acc.tx_count}</td>
+                              <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-700 tabular-nums">
+                                {formatUgx(acc.total)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>

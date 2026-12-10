@@ -3,7 +3,15 @@ import { FileDown, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx, numberToUgxWords, parseTermYear } from '../shared/grading.ts';
 import { downloadReceiptPdf } from '../shared/receiptPdf.ts';
-import type { FinancePayment, SchoolClass, Student } from '../shared/types.ts';
+import {
+  PAYMENT_ACCOUNT_META,
+  getAccountNameForCategory,
+  type FinanceLedgerSummary,
+  type FinancePayment,
+  type PaymentCategory,
+  type SchoolClass,
+  type Student,
+} from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -21,13 +29,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [payments, setPayments] = useState<FinancePayment[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
-  const [totalCollected, setTotalCollected] = useState(0);
+  const [summary, setSummary] = useState<FinanceLedgerSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'payments' | 'balances'>(initialTab);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -37,8 +46,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const [receiptNumber, setReceiptNumber] = useState('');
   const [studentId, setStudentId] = useState('');
-  const [termYear, setTermYear] = useState('Term 2 2026');
-  const [amountPaid, setAmountPaid] = useState('250000');
+  const [termYear, setTermYear] = useState('Term 1 2027');
+  const [paymentCategory, setPaymentCategory] = useState<PaymentCategory>('Tuition Fees');
+  const [amountPaid, setAmountPaid] = useState('150000');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Mobile Money' | 'Bank Deposit'>('Mobile Money');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
@@ -52,16 +62,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       if (search.trim()) params.set('search', search.trim());
       if (classFilter) params.set('class_id', classFilter);
       if (methodFilter) params.set('method', methodFilter);
+      if (categoryFilter) params.set('category', categoryFilter);
 
       const [finRes, studRes, clsRes] = await Promise.all([
-        apiFetch<{ payments: FinancePayment[]; summary: { total_collected: number } }>(
+        apiFetch<{ payments: FinancePayment[]; summary: FinanceLedgerSummary }>(
           `/api/finance?${params.toString()}`
         ),
         apiFetch<{ students: Student[] }>('/api/students'),
         apiFetch<{ classes: SchoolClass[] }>('/api/classes'),
       ]);
       setPayments(finRes.payments);
-      setTotalCollected(finRes.summary.total_collected);
+      setSummary(finRes.summary);
       setStudents(studRes.students);
       setClasses(clsRes.classes);
       setError(null);
@@ -70,7 +81,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [search, classFilter, methodFilter]);
+  }, [search, classFilter, methodFilter, categoryFilter]);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -82,12 +93,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const openCreate = useCallback(() => {
     setEditing(null);
-    const nextCode = `RCT-2026-${1001 + payments.length}`;
+    const nextCode = `RCT-2027-${1001 + payments.length}`;
     setReceiptNumber(nextCode);
     const pendingStudent = students.find((s) => s.status === 'Active' && s.fee_balance > 0) ?? students[0];
     setStudentId(pendingStudent ? String(pendingStudent.id) : '');
-    setTermYear('Term 2 2026');
-    setAmountPaid(pendingStudent && pendingStudent.fee_balance > 0 ? String(pendingStudent.fee_balance) : '250000');
+    setTermYear('Term 1 2027');
+    setPaymentCategory('Tuition Fees');
+    setAmountPaid(pendingStudent && pendingStudent.fee_balance > 0 ? String(pendingStudent.fee_balance) : '150000');
     setPaymentMethod('Mobile Money');
     setPaymentDate(new Date().toISOString().slice(0, 10));
     setNotes('');
@@ -107,12 +119,23 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setReceiptNumber(p.receipt_number);
     setStudentId(String(p.student_id));
     setTermYear(p.term_year);
+    setPaymentCategory(p.payment_category || 'Tuition Fees');
     setAmountPaid(String(p.amount_paid));
     setPaymentMethod(p.payment_method);
     setPaymentDate(p.payment_date);
     setNotes(p.notes);
     setFormError(null);
     setModalOpen(true);
+  };
+
+  const handleCategoryChange = (nextCategory: PaymentCategory) => {
+    setPaymentCategory(nextCategory);
+    if (!editing) {
+      const meta = PAYMENT_ACCOUNT_META.find((m) => m.category === nextCategory);
+      if (meta?.defaultAmount) {
+        setAmountPaid(String(meta.defaultAmount));
+      }
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -124,6 +147,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         receipt_number: receiptNumber,
         student_id: Number(studentId),
         term_year: termYear,
+        payment_category: paymentCategory,
         amount_paid: Number(amountPaid),
         payment_method: paymentMethod,
         payment_date: paymentDate,
@@ -171,7 +195,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const clearedCount = filteredBalances.filter((s) => s.fee_balance === 0).length;
   const pendingCount = filteredBalances.filter((s) => s.fee_balance > 0).length;
-  const totalOutstanding = filteredBalances.reduce((acc, s) => acc + s.fee_balance, 0);
+  const totalOutstanding = summary?.total_outstanding_fees ?? filteredBalances.reduce((acc, s) => acc + s.fee_balance, 0);
+  const totalExpected = summary?.total_expected_fees ?? filteredBalances.reduce((acc, s) => acc + s.termly_fee, 0);
+  const totalCollected = summary?.total_collected ?? 0;
 
   const getReceiptTotals = (payment: FinancePayment) => {
     const matchedStudent = students.find((s) => s.id === payment.student_id);
@@ -181,14 +207,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return { termlyFee, totalPaid, balance };
   };
 
+  const selectedCategoryMeta = PAYMENT_ACCOUNT_META.find((m) => m.category === paymentCategory);
+
   return (
     <div className="space-y-5">
       <div className={receiptPreview ? 'no-print space-y-5' : 'space-y-5'}>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">Tuition & Fee Ledger</h2>
+          <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">Bursary &amp; Fee Accounts Ledger</h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Fee collections in UGX with automated student balance reconciliation
+            Categorized Bursary accounts, negotiated student fees, arrears rollovers, and any-amount receipts in UGX
           </p>
         </div>
         <button
@@ -201,18 +229,33 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </button>
       </div>
 
-      {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Total Collected (All Receipts)</p>
+      {/* Summary KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="rounded-xl border border-emerald-200 bg-white p-4">
+          <p className="text-xs font-medium text-slate-500">Grand Total Collected (All Accounts)</p>
           <p className="mt-1 font-mono text-xl font-semibold text-emerald-700 tabular-nums">
             {formatUgx(totalCollected)}
           </p>
+          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            {summary?.receipt_count ?? payments.length} total receipts
+          </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Outstanding Tuition Balances</p>
+        <div className="rounded-xl border border-blue-200 bg-white p-4">
+          <p className="text-xs font-medium text-slate-500">Expected Money From Fees</p>
+          <p className="mt-1 font-mono text-xl font-semibold text-[#0B63CE] tabular-nums">
+            {formatUgx(totalExpected)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Includes negotiated rates &amp; arrears
+          </p>
+        </div>
+        <div className="rounded-xl border border-amber-200 bg-white p-4">
+          <p className="text-xs font-medium text-slate-500">Outstanding Tuition &amp; Fee Balances</p>
           <p className="mt-1 font-mono text-xl font-semibold text-amber-700 tabular-nums">
             {formatUgx(totalOutstanding)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Active learners balance owed
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -220,11 +263,67 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           <p className="mt-1 font-mono text-base font-semibold text-slate-900 tabular-nums">
             {clearedCount} Cleared · {pendingCount} Pending
           </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Fee Accounts Credited: {formatUgx(summary?.total_fee_account_collected ?? totalCollected)}
+          </p>
         </div>
       </div>
 
+      {/* Categorized Bursary Accounts Breakdown */}
+      {summary && summary.by_category.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">Bursary Revenue by Account</h3>
+              <p className="text-xs text-slate-500">
+                Tuition, Admission (UGX 20,000), Lunch, Uniform, and separate Tests/Other accounts counted independently
+              </p>
+            </div>
+            {categoryFilter && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('')}
+                className="text-xs font-semibold text-[#0B63CE] hover:underline cursor-pointer"
+              >
+                Show All Accounts
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {summary.by_category.map((item) => {
+              const isSelected = categoryFilter === item.category;
+              return (
+                <button
+                  key={item.category}
+                  type="button"
+                  onClick={() => setCategoryFilter(isSelected ? '' : item.category)}
+                  className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-[#0B63CE] bg-blue-50/60'
+                      : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 truncate">{item.account_name}</span>
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0 tabular-nums">
+                      {item.tx_count} rct
+                    </span>
+                  </div>
+                  <p className="mt-1 font-mono text-base font-bold text-emerald-700 tabular-nums">
+                    {formatUgx(item.total)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {item.category} &middot; {item.affects_fee_balance ? 'Credits Fee Balance' : 'Separate Bursary Account'}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Segmented View Tabs + Filters */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center gap-3">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col xl:flex-row xl:items-center gap-3">
         <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0 self-start">
           <button
             type="button"
@@ -246,7 +345,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -257,6 +356,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
             />
           </div>
+          <select
+            aria-label="Filter by category"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+          >
+            <option value="">All Bursary Accounts</option>
+            {PAYMENT_ACCOUNT_META.map((m) => (
+              <option key={m.category} value={m.category}>
+                {m.category}
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Filter by class"
             value={classFilter}
@@ -295,7 +407,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
                   <th className="py-3 px-4">Receipt No.</th>
-                  <th className="py-3 px-4">Student & Class</th>
+                  <th className="py-3 px-4">Student &amp; Class</th>
+                  <th className="py-3 px-4">Account / Category</th>
                   <th className="py-3 px-4">Term / Date</th>
                   <th className="py-3 px-4">Method</th>
                   <th className="py-3 px-4 text-right">Amount Paid</th>
@@ -306,76 +419,83 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
                       Loading payment receipts...
                     </td>
                   </tr>
                 ) : payments.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
                       No payment records found.
                     </td>
                   </tr>
                 ) : (
-                  payments.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/80">
-                      <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-800 whitespace-nowrap">
-                        {p.receipt_number}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900">{p.student_name}</p>
-                        <p className="text-xs text-slate-500">
-                          {p.admission_number} · {p.class_label}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="text-slate-800 whitespace-nowrap">{p.term_year}</p>
-                        <p className="font-mono text-xs text-slate-500">{p.payment_date}</p>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                        <p>{p.payment_method}</p>
-                        <p className={p.recorded_by === 'Online Admission Portal' ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                          By {p.recorded_by}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
-                        {formatUgx(p.amount_paid)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
-                        <span className={(p.student_balance ?? 0) === 0 ? 'text-emerald-700' : 'text-amber-700'}>
-                          {(p.student_balance ?? 0) === 0 ? 'Cleared' : formatUgx(p.student_balance)}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setReceiptPreview(p)}
-                            title="Print Receipt"
-                            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEdit(p)}
-                            title="Edit Payment"
-                            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(p)}
-                            title="Void Payment"
-                            className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                  payments.map((p) => {
+                    const acct = p.account_name || getAccountNameForCategory(p.payment_category);
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-800 whitespace-nowrap">
+                          {p.receipt_number}
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-slate-900">{p.student_name}</p>
+                          <p className="text-xs text-slate-500">
+                            {p.admission_number} · {p.class_label}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="text-xs font-semibold text-[#0B63CE]">{acct}</p>
+                          <p className="text-[11px] text-slate-500">{p.payment_category || 'Tuition Fees'}</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="text-slate-800 whitespace-nowrap">{p.term_year}</p>
+                          <p className="font-mono text-xs text-slate-500">{p.payment_date}</p>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                          <p>{p.payment_method}</p>
+                          <p className={p.recorded_by === 'Online Admission Portal' ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                            By {p.recorded_by}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
+                          {formatUgx(p.amount_paid)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
+                          <span className={(p.student_balance ?? 0) === 0 ? 'text-emerald-700' : 'text-amber-700'}>
+                            {(p.student_balance ?? 0) === 0 ? 'Cleared' : formatUgx(p.student_balance)}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setReceiptPreview(p)}
+                              title="Print Receipt"
+                              className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(p)}
+                              title="Edit Payment"
+                              className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(p)}
+                              title="Void Payment"
+                              className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -388,9 +508,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-600">
                   <th className="py-3 px-4">Admission No.</th>
-                  <th className="py-3 px-4">Student</th>
+                  <th className="py-3 px-4">Student &amp; Section</th>
                   <th className="py-3 px-4">Class</th>
-                  <th className="py-3 px-4 text-right">Termly Tuition</th>
+                  <th className="py-3 px-4 text-right">Expected Fees</th>
                   <th className="py-3 px-4 text-right">Total Paid</th>
                   <th className="py-3 px-4 text-right">Balance</th>
                   <th className="py-3 px-4">Standing</th>
@@ -402,7 +522,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
                       {s.admission_number}
                     </td>
-                    <td className="py-3 px-4 font-semibold text-slate-900">{s.full_name}</td>
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-slate-900">{s.full_name}</p>
+                      <p className="text-xs text-slate-500">
+                        {s.section_type || 'Day'} Section
+                        {s.custom_fee !== null && s.custom_fee !== undefined ? ' · Director Negotiated' : ''}
+                        {(s.arrears_balance ?? 0) > 0 ? ` · Arrears: ${formatUgx(s.arrears_balance)}` : ''}
+                      </p>
+                    </td>
                     <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{s.class_label}</td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {formatUgx(s.termly_fee)}
@@ -430,11 +557,30 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       {/* Record / Edit Payment Modal */}
       <Modal
         open={modalOpen}
-        title={editing ? `Edit Receipt ${editing.receipt_number}` : 'Record Tuition Payment'}
-        subtitle="Student fee balance updates automatically upon saving."
+        title={editing ? `Edit Receipt ${editing.receipt_number}` : 'Record Bursary Receipt'}
+        subtitle="Select the Bursary revenue account; student fee accounts reconcile automatically."
         onClose={() => setModalOpen(false)}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="finance-payment-form"
+              disabled={saving}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Recording...' : editing ? 'Update Payment' : 'Save Fee Receipt'}
+            </button>
+          </div>
+        }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="finance-payment-form" onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -457,11 +603,36 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onChange={(e) => setTermYear(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               >
+                <option value="Term 1 2027">Term 1 2027</option>
+                <option value="Term 2 2027">Term 2 2027</option>
+                <option value="Term 3 2027">Term 3 2027</option>
                 <option value="Term 1 2026">Term 1 2026</option>
                 <option value="Term 2 2026">Term 2 2026</option>
                 <option value="Term 3 2026">Term 3 2026</option>
               </select>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Payment Category / Bursary Account
+            </label>
+            <select
+              value={paymentCategory}
+              onChange={(e) => handleCategoryChange(e.target.value as PaymentCategory)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+            >
+              {PAYMENT_ACCOUNT_META.map((meta) => (
+                <option key={meta.category} value={meta.category}>
+                  {meta.category} — {meta.accountName}
+                </option>
+              ))}
+            </select>
+            {selectedCategoryMeta && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                {selectedCategoryMeta.description}
+              </p>
+            )}
           </div>
 
           <div>
@@ -483,12 +654,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Amount Paid (UGX)</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Amount Paid (UGX, Any Amount)</label>
               <input
                 type="number"
                 required
-                min={1000}
-                step={1000}
+                min={1}
+                step={100}
                 value={amountPaid}
                 onChange={(e) => setAmountPaid(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -528,23 +699,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
             />
           </div>
-
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Recording...' : editing ? 'Update Payment' : 'Save Fee Receipt'}
-            </button>
-          </div>
         </form>
       </Modal>
 
@@ -562,6 +716,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           const totals = getReceiptTotals(receiptPreview);
           const { termLabel, yearLabel } = parseTermYear(receiptPreview.term_year);
           const wordsText = numberToUgxWords(receiptPreview.amount_paid);
+          const acctName = receiptPreview.account_name || getAccountNameForCategory(receiptPreview.payment_category);
           const handlePrint = () => {
             const prevTitle = document.title;
             document.title = `Receipt_${receiptPreview.receipt_number}`;
@@ -657,6 +812,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       <div className="sm:col-span-7 rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
                         <span className="font-bold text-slate-900">Full Name: </span>
                         <span className="uppercase text-slate-800">{receiptPreview.student_name}</span>
+                      </div>
+                    </div>
+
+                    {/* Row 4: Bursary Category & Account */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Category: </span>
+                        <span className="text-slate-800">{receiptPreview.payment_category || 'Tuition Fees'}</span>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/75 px-3.5 py-2.5">
+                        <span className="font-bold text-slate-900">Bursary Account: </span>
+                        <span className="font-semibold text-[#0B63CE]">{acctName}</span>
                       </div>
                     </div>
                   </div>

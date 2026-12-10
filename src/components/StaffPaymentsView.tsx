@@ -31,7 +31,19 @@ interface StaffPaymentsViewProps {
   onConsumeQuickAction?: () => void;
 }
 
-const MONTH_OPTIONS = ['All Months', 'May 2026', 'June 2026', 'July 2026', 'August 2026', 'September 2026'];
+const MONTH_OPTIONS = [
+  'All Months',
+  'February 2027',
+  'March 2027',
+  'April 2027',
+  'May 2027',
+  'June 2027',
+  'July 2027',
+  'August 2027',
+  'September 2027',
+  'October 2027',
+  'November 2027',
+];
 
 export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
   user,
@@ -45,7 +57,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [payments, setPayments] = useState<StaffPayment[]>([]);
   const [demandRows, setDemandRows] = useState<StaffPaymentDemandSummary[]>([]);
-  const [nextVoucher, setNextVoucher] = useState('SPV-2026-001');
+  const [nextVoucher, setNextVoucher] = useState('SPV-2027-001');
 
   const [paySummary, setPaySummary] = useState({ total_demanded: 0, total_paid: 0, total_balance: 0 });
   const [reportSummary, setReportSummary] = useState({
@@ -69,7 +81,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
 
   const [voucherNumber, setVoucherNumber] = useState('');
   const [staffId, setStaffId] = useState('');
-  const [paymentMonth, setPaymentMonth] = useState('June 2026');
+  const [paymentMonth, setPaymentMonth] = useState('February 2027');
   const [demandedAmount, setDemandedAmount] = useState('1000000');
   const [amountPaid, setAmountPaid] = useState('1000000');
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Mobile Money' | 'Bank Transfer'>('Cash');
@@ -136,7 +148,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
       const sal = chosen?.monthly_salary ?? 1000000;
       setDemandedAmount(String(sal));
       setAmountPaid(String(sal));
-      setPaymentMonth(monthFilter !== 'All Months' ? monthFilter : 'June 2026');
+      setPaymentMonth(monthFilter !== 'All Months' ? monthFilter : 'February 2027');
       setPaymentMethod('Cash');
       setPaymentDate(new Date().toISOString().slice(0, 10));
       setNotes('');
@@ -616,8 +628,28 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? `Edit Payment Voucher (${editing.voucher_number})` : 'Record Staff Salary / Allowance Payment'}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="staff-payment-form"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16803C] hover:bg-[#126630] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{saving ? 'Saving...' : 'Save & Open Receipt'}</span>
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="staff-payment-form" onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               {formError}
@@ -644,7 +676,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
                 required
                 value={paymentMonth}
                 onChange={(e) => setPaymentMonth(e.target.value)}
-                placeholder="e.g. June 2026"
+                placeholder="e.g. February 2027"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -729,27 +761,9 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="e.g. June salary payment / allowance"
+              placeholder="e.g. February salary payment / allowance"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
-          </div>
-
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16803C] hover:bg-[#126630] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{saving ? 'Saving...' : 'Save & Open Receipt'}</span>
-            </button>
           </div>
         </form>
       </Modal>

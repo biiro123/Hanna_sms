@@ -30,6 +30,7 @@ const CLASS_LEVEL_OPTIONS = [
   'P5',
   'P6',
   'P7',
+  'Tahfiz',
 ];
 
 export const ClassesView: React.FC<ClassesViewProps> = ({
@@ -54,7 +55,8 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
   const [className, setClassName] = useState('P7');
   const [stream, setStream] = useState('');
   const [teacherId, setTeacherId] = useState('');
-  const [tuitionFee, setTuitionFee] = useState('450000');
+  const [tuitionFee, setTuitionFee] = useState('180000');
+  const [boardingTuitionFee, setBoardingTuitionFee] = useState('450000');
 
   const isAdmin = user.role === 'admin';
   const canEditClass = isAdmin || hasPermission(user, 'classes') || hasPermission(user, 'finance');
@@ -94,7 +96,8 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     setClassName('P4');
     setStream('Blue');
     setTeacherId('');
-    setTuitionFee('420000');
+    setTuitionFee('150000');
+    setBoardingTuitionFee('400000');
     setFormError(null);
     setModalOpen(true);
   }, []);
@@ -112,6 +115,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     setStream(c.stream);
     setTeacherId(c.class_teacher_id ? String(c.class_teacher_id) : '');
     setTuitionFee(String(c.termly_tuition_fee));
+    setBoardingTuitionFee(String(c.boarding_tuition_fee ?? 400000));
     setFormError(null);
     setModalOpen(true);
   };
@@ -126,6 +130,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
         stream,
         class_teacher_id: teacherId ? Number(teacherId) : null,
         termly_tuition_fee: Number(tuitionFee),
+        boarding_tuition_fee: Number(boardingTuitionFee),
       };
       if (editing) {
         await apiFetch(`/api/classes/${editing.id}`, {
@@ -219,7 +224,8 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                   <th className="py-3 px-4">Class Name</th>
                   <th className="py-3 px-4">Stream</th>
                   <th className="py-3 px-4">Class Teacher</th>
-                  {isFinanceAuthorized && <th className="py-3 px-4 text-right">Termly Tuition (UGX)</th>}
+                  {isFinanceAuthorized && <th className="py-3 px-4 text-right">Day Tuition</th>}
+                  {isFinanceAuthorized && <th className="py-3 px-4 text-right">Boarding Tuition</th>}
                   <th className="py-3 px-4 text-right">Enrolled Pupils</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -227,7 +233,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={isFinanceAuthorized ? 7 : 5} className="py-10 text-center text-sm text-slate-500">
                       Loading classes...
                     </td>
                   </tr>
@@ -242,6 +248,11 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                       {isFinanceAuthorized && (
                         <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                           {formatUgx(c.termly_tuition_fee)}
+                        </td>
+                      )}
+                      {isFinanceAuthorized && (
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-blue-700 tabular-nums whitespace-nowrap">
+                          {formatUgx(c.boarding_tuition_fee)}
                         </td>
                       )}
                       <td className="py-3 px-4 text-right font-mono font-medium text-blue-700 tabular-nums whitespace-nowrap">
@@ -369,8 +380,27 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
         title={editing ? `Edit ${editing.full_label}` : 'Add Class Stream'}
         subtitle="Updating tuition fee automatically recalculates active student balances in this class."
         onClose={() => setModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="class-form"
+              disabled={saving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Class'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form id="class-form" onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -404,25 +434,26 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Class Teacher</label>
+            <select
+              disabled={!isAdmin && Boolean(editing)}
+              value={teacherId}
+              onChange={(e) => setTeacherId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 focus:border-blue-700 focus:outline-none"
+            >
+              <option value="">Unassigned</option>
+              {staff.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.full_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Class Teacher</label>
-              <select
-                disabled={!isAdmin && Boolean(editing)}
-                value={teacherId}
-                onChange={(e) => setTeacherId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 focus:border-blue-700 focus:outline-none"
-              >
-                <option value="">Unassigned</option>
-                {staff.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Termly Tuition Fee (UGX)</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Day Tuition Fee (UGX)</label>
               <input
                 type="number"
                 required
@@ -434,23 +465,19 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono disabled:bg-slate-100 focus:border-blue-700 focus:outline-none"
               />
             </div>
-          </div>
-
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Class'}
-            </button>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Boarding Tuition Fee (UGX)</label>
+              <input
+                type="number"
+                required
+                min={0}
+                step={5000}
+                disabled={!canEditFee && Boolean(editing)}
+                value={boardingTuitionFee}
+                onChange={(e) => setBoardingTuitionFee(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono disabled:bg-slate-100 focus:border-blue-700 focus:outline-none"
+              />
+            </div>
           </div>
         </form>
       </Modal>

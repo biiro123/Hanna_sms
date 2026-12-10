@@ -32,85 +32,81 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
   {
     heading: '1. System Overview & Access Roles',
     paragraphs: [
-      'HANNA SMS is the institutional School Management ERP for Hanna Islamic Primary School (P.O Box 1, Butaleja, Uganda). It integrates admissions, staff records, UGX school fees, operational expenditures, UNEB PLE P7 grading, end-of-term 40%/60% student report cards, institutional reports, and security audit logging.',
+      'HANNA SMS is the institutional School Management ERP for Hanna Islamic Primary School (P.O Box 1, Butaleja, Uganda; Motto: With Kuran We Live). It integrates 2027 Day/Boarding admissions, staff records with Royal Blue PDF ID cards, categorized UGX Bursary accounts, operational expenditures, UNEB PLE P7 grading, end-of-term 40%/60% student report cards, Live Parent & Staff Chat, and security audit logging.',
     ],
     steps: [
       'Admin / Headteacher: Full access across all modules and control over which Dashboard cards and sidebar modules each user account can view or manage.',
-      'Bursar / Accountant: Default access to Dashboard Finance totals, Students, Classes fee setup, Tuition Fee Collection, Expenses, Staff Payments, Finance Reports, and System Guide (Admin can adjust per user).',
+      'Bursar / Accountant: Default access to Dashboard Finance totals, Students, Classes fee setup, Categorized Bursary Collection, Expenses, Staff Payments, Finance Reports, and System Guide (Admin can adjust per user).',
       'Teacher: Default access strictly scoped to Academic Dashboard KPIs, Staff & Class directories, Student profiles (without fees or salaries), Academics, Report Cards, and Class Attendance (Finance is hidden unless explicitly enabled by Admin).',
     ],
   },
   {
     heading: '2. Login, App Installation (PC & Phone) & Sidebar Downloads',
     paragraphs: [
-      'All internal data routes are protected by signed token authentication and per-user permission enforcement. The System Guide PDF and Offline XAMPP (.zip) archive are located exclusively inside the authenticated left sidebar so the Login page stays focused and uncluttered.',
+      'All internal data routes are protected by signed token authentication and per-user permission enforcement. The System Guide PDF and Offline XAMPP (.zip) archive live exclusively inside the authenticated left sidebar so the Login page remains clean.',
     ],
     steps: [
-      'Login: Enter your Username and Password on the Login screen (all inputs are private; no administrative credentials or setup files are exposed publicly).',
-      'Install on Computer (Windows/Mac): Open HANNA SMS in Chrome or Edge in a standalone browser window (click Open App in New Tab to Install if viewing inside an embedded frame), then click Install App in the top header or Login card to add HANNA SMS to your desktop or Start Menu.',
+      'Login: Enter your Username and Password on the Login screen (all inputs are private; no setup credentials are exposed publicly).',
+      'Install on Computer (Windows/Mac): Open HANNA SMS in Chrome or Edge in a standalone browser window, then click Install App in the top header or Login card to add HANNA SMS to your desktop or Start Menu.',
       'Install on Phone (Android / iPhone): On Android Chrome, tap Install App (or browser menu -> Install app / Add to Home screen). On iPhone Safari, tap Share -> Add to Home Screen.',
-      'Mobile Form Buttons: All pop-up registration and edit dialogs pin primary action buttons (Register Student, Save, Create Account) cleanly at the bottom of the screen so they stay easy to tap on phones.',
-      'System Guide & Offline ZIP: After signing in, open System Guide & PDF in the left sidebar to read the interactive walkthrough, download the Full System Manual PDF, or download the Offline XAMPP PHP + MySQL (.zip) package.',
+      'Android / Mobile Save Buttons: All Add/Edit modal forms pin primary action buttons (Save Staff, Register Student, Record Payment) in a fixed bottom footer so Save is always reachable without scrolling past the viewport.',
+      'System Guide & Offline ZIP: After signing in, open System Guide & PDF in the left sidebar to read the guide, download the Full System Manual PDF, or download the Offline XAMPP PHP + MySQL (.zip) package.',
     ],
   },
   {
-    heading: '3. Staff & Class Management',
+    heading: '3. Staff & Class Management (Blue Staff ID PDF Export)',
     paragraphs: [
-      'Maintain teaching and non-teaching personnel files with passport photos, qualification certificates (PDF), and printable Staff ID cards, alongside classes from Baby Class through P7.',
+      'Maintain teaching and non-teaching personnel files with passport photos, qualification certificates (PDF), and Royal/Navy Blue polygon Staff ID Card PDFs (no green styling on Staff IDs), alongside classes from Baby Class through Tahfiz and P7.',
     ],
     steps: [
-      'Add Staff: Open Staff -> Add Staff. Enter Staff ID, Full Name, Role, Subjects, Qualification, Salary (UGX), upload Passport Photo and Qualification PDF, then click Save.',
-      'Manage Staff: Search or filter by role/status, click View for profile details, PDF to view certificates, or ID Card to print an institutional staff ID.',
-      'Classes: Open Classes -> Add Class or Manage Classes to create classes/streams (e.g. P7 Blue, P6 North), assign Class Teachers, and set Termly Tuition Fees (UGX).',
-      'Class List: Open Classes -> Class List, pick a class, and print the official student roster.',
+      'Add Staff: Open Staff -> Add Staff. Staff ID generates automatically (HIPS-STF-XXX). Enter Full Name, Role, Subjects, Salary (UGX), optionally upload Passport Photo and Qualification PDF, then click Save Staff in the pinned bottom footer. A confirmation toast confirms staff registration.',
+      'Data Preservation on Updates: Editing any staff profile or updating the app preserves existing passport photos, qualification PDFs, and saved records unless explicitly replaced.',
+      'Export Blue Staff ID Cards to PDF: Click ID Card on any staff member or click Export All Staff IDs (PDF) to download the institutional Royal/Navy Blue polygon Staff ID card PDF.',
+      'Classes & Day/Boarding Tuition: Open Classes -> Add Class or Manage Classes to set both Day Tuition Fee (UGX) and Boarding Tuition Fee (UGX) per class.',
     ],
   },
   {
-    heading: '4. Students & Admissions',
+    heading: '4. Students, Negotiated Fees & Student ID Cards',
     paragraphs: [
-      'Pupil profiles store automatic sequential admission numbers (HMS/YEAR/XXX), passport photos, guardian contacts, fee balances, and academic history.',
+      'Pupil profiles store automatic sequential admission numbers (HMS/YEAR/XXX), Day or Boarding Section, optional Director-negotiated custom fees, brought-forward arrears, passport photos, and Emerald Student ID Card PDF exports.',
     ],
     steps: [
-      'Step 1: Open Students -> Add Student (or click Register Student on the Dashboard).',
-      'Step 2: The Admission Number generates automatically (or click Regenerate). Upload the pupil passport photo (JPEG/PNG/WebP).',
-      'Step 3: Fill Full Name, Gender, Date of Birth, Class/Stream, Guardian Name, and Phone, then save. The class termly tuition fee is automatically applied.',
-      'Step 4: Click View on any pupil to inspect fee payments, exam marks, or print their Student ID Card.',
+      'Register Student: Open Students -> Add Student. Choose Section (Day or Boarding), Class, optional Lunch/Uniform/Admission add-ons, and optional Director-Negotiated Fee (UGX) if a parent agreed a special rate with the Director.',
+      'Zero Minimum Pay & Saved Confirmation: There is no minimum initial payment requirement on admissions or receipts. Saving shows an instant confirmation banner ("Student ... registered successfully").',
+      'Export Student IDs to PDF: Click ID Card on any pupil row or Export Student IDs (PDF) to download printable Emerald Student ID cards.',
     ],
   },
   {
-    heading: '5. Finance, Fees Setup & Payments (UGX)',
+    heading: '5. 2027 Fee Structure, Categorized Bursary Accounts & Next-Term Rollovers',
     paragraphs: [
-      'Manage the complete school fee lifecycle from yearly calendar setup to itemized receipts and defaulter tracking.',
+      'Implements the official 2027 Day and Boarding fees schedule with zero hidden levies, separate Bursary ledger accounts, Expected Money From Fees, Grand Total Revenues Collected, and cumulative arrears carry-forward on promotion and term advance.',
     ],
     steps: [
-      'Academic Year & Terms: Open Finance -> Academic Year and Terms to activate the current school year and term dates.',
-      'Fee Categories & Structure: Define fee items (Tuition, Meals, UNEB Registration) under Fee Categories and configure per-class amounts in Fee Structure.',
-      'Assign Fees: Use Finance -> Assign Fees to apply or recalculate termly tuition across a class or selected pupils.',
-      'Collect Payment: Open Finance -> Collect Payment, choose the student, enter Amount Paid (UGX), Method (Cash, Mobile Money, Bank Deposit), and save. Remaining balances update automatically.',
-      'Payment List & Debtor List: Print or download PDF Official Payment Receipts from Payment List, and follow up pending balances from Debtor List.',
+      '2027 Day Section Tuition: Nursery 100,000; P.1-P.3 120,000; P.4-P.6 150,000; P.7 180,000; Lunch Fee 80,000; Uniform Fee 50,000; Registration/Admission Fee 20,000. Zero school requirements, exam fees, test fees, or development fees.',
+      '2027 Boarding Section Tuition: Nursery to P.6 400,000; Tahfiz 400,000; P.7 450,000. Zero development fees.',
+      'Separate Bursary Revenue Accounts: Every payment is categorized into its dedicated account: Tuition Fees (School Tuition Account), Registration / Admission Fee (Admissions & Registration Account - UGX 20,000), Lunch Fee (School Feeding Account), Uniform Fee (School Uniform Account), Tests & Exams (Assessment & Exams Account), or Other School Income (General Bursary Account).',
+      'Dashboard & Bursary Totals: The Bursary Panel and Admin/Bursar Dashboard track per-account totals, Expected Money From Fees across active pupils, Outstanding Balances, and the Grand Total Revenues Collected across all accounts.',
+      'Promotion & Next-Term Fee Rollovers: Promoting a pupil carries any unpaid balance forward onto the new class tuition. Running Advance All Students to Next Term under Finance -> Academic Year and Terms snapshots unpaid balances into Brought-Forward Arrears and adds the new term tuition automatically.',
     ],
   },
   {
     heading: '6. School Expenses & Financial Reports',
     paragraphs: [
-      'Track school expenditures in UGX across Salaries, Utilities, Food & Kitchen, Stationery, and Maintenance, and generate date/term/annual financial statements.',
+      'Track school expenditures in UGX across Salaries, Utilities, Food & Kitchen, Stationery, and Maintenance, and generate account-filtered financial statements.',
     ],
     steps: [
       'Record Expenses: Open Expenses -> Add Expense or Manage Expenses to log vouchers with Expense ID, Category, Amount, Date, and Approver.',
-      'Expense Reports: Open Expenses -> Daily Report, Term Report, or Annual Report, select the period, click Search, and export via Print, Excel (CSV), or PDF.',
-      'Finance Reports: Open Reports -> Daily Collection, Term Report, Annual Report, Student Statement, Profit & Loss, or Outstanding Students for printable statements with school header and totals.',
+      'Finance Reports: Open Reports -> Daily Collection, Term Report, Annual Report, Student Statement, Profit & Loss, or Outstanding Students. Filter collections by Bursary Account or inspect Income by Bursary Account and Total Expected Fees on Profit & Loss.',
     ],
   },
   {
-    heading: '7. Academics, UNEB P7 Grading & Student Promotion',
+    heading: '7. Academics, UNEB P7 Grading & Class Promotion',
     paragraphs: [
       'Automates Ugandan UNEB PLE 9-point grading (D1=1 through F9=9), Aggregates (4-36), and Divisions (Division 1-4 and U).',
     ],
     steps: [
-      'Subjects & Assignments: Use Academics -> Add Subject / Manage Subjects to manage curriculum subjects, and Assign Subject to link subjects to classes and teachers.',
-      'Enter & Manage Marks: Open Academics -> Enter Marks, pick a pupil, and enter English, Mathematics, Science, and SST scores (0-100). Grades, Aggregate, and Division calculate automatically.',
-      'Mark Lists: Open Class Mark List P7 for UNEB P7 candidates ranked by best aggregate, or Class Mark List Others for Nursery-P6 classes.',
-      'Promote Students: Open Academics -> Promote Students, pick the current class, tick pupils to promote, select the target class, and click Promote Selected.',
+      'Subjects & Marks: Open Academics -> Enter Marks, pick a pupil, and enter English, Mathematics, Science, and SST scores (0-100). Grades, Aggregate, and Division calculate automatically.',
+      'Promote Students & Carry Balances Forward: Open Academics -> Promote Students, pick the current class, tick pupils to promote, select the target class, and click Promote Selected. Any unpaid balance is preserved and added onto the new class tuition balance.',
     ],
   },
   {
@@ -119,22 +115,18 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
       'Generates official printable and downloadable PDF End-of-Term Report Cards combining Mid-Term (40%) and End-of-Term (60%) marks with student passport photos and official comments.',
     ],
     steps: [
-      'Step 1: Open Academics -> Report Cards (40/60) or Reports -> End of Term Report Cards.',
-      'Step 2: Select the Student and Term/Year. The pupil profile and Passport Photo are fetched automatically from Student Info.',
-      'Step 3: Enter each subject Mid-Term score (/40) and End-of-Term score (/60). Total (/100) computes automatically.',
-      'Step 4: For Primary Six (P6) and Primary Seven (P7) only, the system automatically assigns UNEB Grades (D1-F9), Aggregate (4-36), and Division. Lower classes show totals and averages only.',
-      'Step 5: Enter Subject Teacher Remarks, Class Teacher Comment & Name, and Headteacher Comment & Name, click Save Report Card, then click Print Report Card or Export PDF.',
+      'Open Academics -> Report Cards (40/60), choose Student and Term (e.g. Term 1 2027), enter Mid-Term (/40) and End-Term (/60) scores, add comments, click Save Report Card, and Print or Export PDF.',
+      'UNEB Grading (D1-F9), Aggregates, and Divisions apply automatically for P6 and P7; lower classes display totals and averages.',
     ],
   },
   {
-    heading: '9. Daily Attendance (Teachers Auto Time & Class Roll Call)',
+    heading: '9. Daily Attendance & Live Parent/Staff Chat',
     paragraphs: [
-      'Tracks daily arrival and departure timestamps for teachers and staff using the automatic school server clock, plus daily student attendance per class marked by the Class Teacher.',
+      'Tracks daily arrival and departure timestamps for teachers and staff using the automatic school server clock, daily class roll calls, and real-time online chat between parents and school staff.',
     ],
     steps: [
-      'Teachers Attendance: Open Attendance -> Teachers Attendance. Click Sign In (Arrival) when reporting for duty and Sign Out (Departure) when leaving; exact East Africa Time is stamped automatically by the server.',
-      'Students Class Attendance: Open Attendance -> Students Attendance, select your Class and Date, mark each pupil Present, Absent, Late, or Excused (or click Mark All Present), add remarks if needed, and click Save Roll Call.',
-      'Registers can be printed or exported to Excel (CSV) for Headteacher review.',
+      'Teachers & Students Attendance: Open Attendance -> Teachers Attendance to Sign In/Sign Out, or Students Attendance to save daily class roll calls.',
+      'Live Online Chat: Parents on the public website and authenticated staff in the portal sidebar (Live Chat) exchange real-time messages regarding learner progress, fees, or admissions.',
     ],
   },
   {
@@ -143,9 +135,7 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
       'Manages salary and allowance payments to school staff, tracks remaining balances demanded by staff, and prints signed payment vouchers.',
     ],
     steps: [
-      'Add Payment: Open Payment -> Add Payment, select the Staff Member (Monthly Salary auto-fills as Amount Demanded), enter Amount Paid, Method, and Date, then click Save & Open Receipt.',
-      'Print Signed Receipt: Immediately after saving (or via Receipt on any row in Manage Payments / Payment List), print or download the PDF Staff Payment Voucher showing Paid By and Received By (Staff Signature) lines.',
-      'Payment Report: Open Payment -> Payment Report to view each staff member Monthly Salary, Total Demanded, Total Paid, and Balance Demanded in UGX.',
+      'Add Payment: Open Payment -> Add Payment, select the Staff Member, enter Amount Paid, Method, and Date, then click Save & Open Receipt to print or download the PDF voucher.',
     ],
   },
   {
@@ -154,23 +144,18 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
       'Control exactly what modules and dashboard sections each staff user can access, and audit every portal action.',
     ],
     steps: [
-      'Add User & Assign Modules: Open Users -> Add User, enter account credentials, pick a role template (Admin, Bursar, Teacher), and tick or untick individual permissions across Dashboard & Finance, School Operations, Academics & Attendance, and Reports & System.',
-      'Edit Permissions Anytime: Open Users -> Manage Users and click Permissions on any user row to grant or remove finance/module access immediately without creating a new account. Unchecked items are hidden from the user Dashboard/sidebar and blocked on the server.',
-      'Password & Status Controls: Reset staff passwords or toggle Active/Inactive status under Users -> Manage Users.',
-      'Audit Logs: Open Users -> Audit Logs to filter and export CSV security trails of logins, permission changes, fee receipts, staff payments, attendance, and marks.',
+      'Assign Permissions: Open Users -> Add User or Manage Users -> Permissions to grant or restrict Finance, Academics, Attendance, or Reports per user.',
+      'Audit Logs: Open Users -> Audit Logs to filter and export CSV trails of logins, receipts, promotions, term rollovers, and profile changes.',
     ],
   },
   {
-    heading: '12. Public School Website, Media Archive & Online Admissions',
+    heading: '12. Public School Website, Image Folders & Online Admissions',
     paragraphs: [
-      'Visitors and parents arrive at the Hanna Islamic Primary School public website featuring Home, About, Portfolio, Gallery, Contact, and Online Admission pages—each carrying a Login button in the top-right corner for staff access—paired with structured media folders under assets/images (staff/, students/, campus & pupil photos).',
+      'Visitors arrive at the colorful public website (Home, About, Portfolio, Gallery, Contact, and Online Admission) with a persistent top-right Login button, the 2027 official fees flyer in Gallery & About, and real-time Parent & Staff Live Chat.',
     ],
     steps: [
-      'Top-Right Login Button: Click Login in the top-right corner of Home, About, Portfolio, Gallery, Contact, or Online Admission anytime to open the private Staff Login portal (and click Back to School Website to return).',
-      'School Media Folders (assets/images): Visit Gallery to filter campus, classroom, mosque, sports, and pupil photos or browse the assets/images directory tree (staff/, students/, bg1, pupils, play, g2, mosque, post, logo).',
-      'Online Learner Admission & Fee Amount: Open Online Admission (or click Apply Now from any class row on the About page). Choose the Class Applying For to display that class Termly Tuition Fee in UGX automatically, optionally upload a pupil passport photo, and enter the Amount Paying Now (full tuition or initial deposit) plus Payment Method.',
-      'Automatic Student Registration, Bursary Update & Parent Receipt: Submitting the Online Admission form automatically creates the learner active record (HMS/YEAR/XXX), posts the payment into the Bursary Tuition & Fee Ledger (recorded as Online Admission Portal), recalculates balances, and immediately gives the parent a printable and PDF Official Admission & Payment Receipt.',
-      'Contact Page Inquiries: Parents can submit inquiries directly from the Contact page to the Butaleja administration office.',
+      'Where to Replace School Images: Open public/assets/images (campus photos bg1.jpg, bg2.jpg, g1.jpg, g2.jpg, hanna.jpg, logo.png, mosque.svg, play.jpg, post.svg, pup.jpg, pupils.jpg), plus subfolders public/assets/images/staff and public/assets/images/students. Uploaded flyers reside in public/assets/aistudio, and the offline bundle copies live in xampp_php/assets/images.',
+      'Online Admission (No Minimum Payment): Parents select Day or Boarding, Class, and optional add-ons, upload a passport photo, and enter any amount (including UGX 0 to defer payment or full/partial tuition). The pupil is registered automatically, Bursary accounts are credited immediately when paid, and a printable/PDF Official Receipt is issued right away.',
     ],
   },
 ];

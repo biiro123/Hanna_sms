@@ -103,11 +103,11 @@ const GALLERY_ASSETS: GalleryAsset[] = [
   },
   {
     id: 'fees2027',
-    src: '/assets/aistudio/image_e1018d6d.png',
+    src: '/assets/images/fees_2027_poster.svg',
     title: '2027 Official Fees Structure & Admissions Poster',
     caption: 'Nursery, Tahfiz to P.7 Day & Boarding fee schedule — zero school requirements, exam, test, or development fees.',
     category: 'Campus',
-    folderPath: 'assets/aistudio/image_e1018d6d.png',
+    folderPath: 'assets/images/fees_2027_poster.svg',
   },
   {
     id: 'logo',
@@ -134,6 +134,7 @@ const FOLDER_CONTENTS: Record<
       { name: 'g1.jpg', preview: '/assets/images/g1.jpg', note: 'Pupil Group' },
       { name: 'g2.jpg', preview: '/assets/images/g2.jpg', note: 'Classroom Interior' },
       { name: 'hanna.jpg', preview: '/assets/images/hanna.jpg', note: 'Main Block' },
+      { name: 'fees_2027_poster.svg', preview: '/assets/images/fees_2027_poster.svg', note: '2027 Official Fees Flyer' },
       { name: 'logo.png', preview: '/assets/images/logo.png', note: 'School Crest' },
       { name: 'mosque.svg', preview: '/assets/images/mosque.svg', note: 'Campus Masjid' },
       { name: 'play.jpg', preview: '/assets/images/play.jpg', note: 'Sports Field' },
@@ -777,7 +778,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <div className="lg:col-span-6">
                   <div className="overflow-hidden rounded-2xl border-2 border-emerald-200 bg-white shadow-md">
                     <img
-                      src="/assets/aistudio/image_e1018d6d.png"
+                      src="/assets/images/fees_2027_poster.svg"
                       alt="Hanna Islamic Primary School Official 2027 Fees Structure Flyer"
                       className="w-full h-auto object-contain"
                     />
@@ -1079,7 +1080,11 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       src={item.src}
                       alt={item.title}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      className={`w-full h-full group-hover:scale-[1.02] transition-transform duration-300 ${
+                        item.id === 'fees2027' || item.id === 'logo'
+                          ? 'object-contain bg-white p-2'
+                          : 'object-cover'
+                      }`}
                     />
                   </div>
                   <div className="p-4 space-y-1">
@@ -1157,23 +1162,38 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                     </>
                   )}
                   {FOLDER_CONTENTS[selectedMediaFolder].files.map((file) => (
-                    <div
+                    <button
                       key={file.name}
-                      className="rounded-xl border border-slate-200 p-2.5 flex flex-col items-center text-center bg-slate-50/50"
+                      type="button"
+                      onClick={() =>
+                        setLightboxAsset({
+                          id: file.name,
+                          src: file.preview,
+                          title: file.name,
+                          caption: file.note,
+                          category: 'Campus',
+                          folderPath: `${FOLDER_CONTENTS[selectedMediaFolder].path}${file.name}`,
+                        })
+                      }
+                      className="rounded-xl border border-slate-200 p-2.5 flex flex-col items-center text-center bg-slate-50/50 hover:border-[#135332] hover:bg-white transition-colors cursor-pointer"
                     >
                       <div className="w-full aspect-4/3 rounded-lg overflow-hidden bg-white border border-slate-200 mb-2">
                         <img
                           src={file.preview}
                           alt={file.name}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          className={`w-full h-full ${
+                            file.name === 'fees_2027_poster.svg' || file.name === 'logo.png'
+                              ? 'object-contain p-1'
+                              : 'object-cover'
+                          }`}
                         />
                       </div>
                       <span className="font-mono text-[11px] font-semibold text-slate-800 truncate w-full">
                         {file.name}
                       </span>
                       <span className="text-[10px] text-slate-500 truncate w-full">{file.note}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -1185,7 +1205,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
         {/* ======================== CONTACT PAGE (OCEAN BLUE & MINT) ======================== */}
         {activePage === 'contact' && (
           <div className="bg-gradient-to-br from-[#E0F2FE] via-[#F0F9FF] to-[#ECFDF5]">
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-24">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
               <div className="lg:col-span-5 space-y-6">
                 <div>
@@ -1366,44 +1386,63 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
         {/* ======================== ONLINE ADMISSION PAGE (EMERALD & WARM GOLD) ======================== */}
         {activePage === 'admission' && (
           <div className="bg-gradient-to-br from-[#ECFDF5] via-[#F0FDF4] to-[#FEFCE8]">
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-24">
             {admResult ? (
-              /* Confirmation & Printable Official Receipt State */
-              <div className="max-w-3xl mx-auto space-y-6">
-                <div className="no-print rounded-2xl border border-emerald-200 bg-emerald-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="w-6 h-6 text-[#16803C] shrink-0 mt-0.5" />
-                    <div>
-                      <h1 className="font-display font-bold text-lg text-emerald-950">
-                        Child Registered Successfully!
-                      </h1>
-                      <p className="text-sm text-emerald-800 mt-0.5">{admResult.message}</p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4" />
-                      <span>Print Receipt</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadReceiptPdf(admResult.payment, admResult.totals)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] hover:bg-[#0952AD] px-4 py-2 text-xs font-bold text-white cursor-pointer"
-                    >
-                      <FileDown className="w-4 h-4" />
-                      <span>Download PDF Receipt</span>
-                    </button>
-                  </div>
-                </div>
+              (() => {
+                const primaryReceipt = admResult.payment ?? {
+                  id: 0,
+                  receipt_number: admResult.student.admission_number,
+                  student_id: admResult.student.id,
+                  student_name: admResult.student.full_name,
+                  admission_number: admResult.student.admission_number,
+                  class_label: admResult.student.class_label,
+                  term_year: schoolInfo?.school.active_term || 'Term 1 2027',
+                  payment_category: 'Tuition Fees' as const,
+                  account_name: 'Deferred Admission Registration',
+                  amount_paid: 0,
+                  payment_method: admMethod,
+                  payment_date: admResult.student.admission_date,
+                  recorded_by: 'Online Admission Portal',
+                  notes: 'Deferred admission payment (UGX 0)',
+                };
+                const isDeferred = admResult.payment === null;
+                const { termLabel, yearLabel } = parseTermYear(primaryReceipt.term_year);
+                const multiPayments = admResult.payments ?? [];
 
-                {/* Printable Official Admission & Fee Receipt Card */}
-                {(() => {
-                  const { termLabel, yearLabel } = parseTermYear(admResult.payment.term_year);
-                  return (
+                return (
+                  /* Confirmation & Printable Official Receipt State */
+                  <div className="max-w-3xl mx-auto space-y-6">
+                    <div className="no-print rounded-2xl border border-emerald-200 bg-emerald-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <CheckCircle2 className="w-6 h-6 text-[#16803C] shrink-0 mt-0.5" />
+                        <div>
+                          <h1 className="font-display font-bold text-lg text-emerald-950">
+                            Child Registered Successfully!
+                          </h1>
+                          <p className="text-sm text-emerald-800 mt-0.5">{admResult.message}</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => window.print()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4" />
+                          <span>Print Receipt</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadReceiptPdf(primaryReceipt, admResult.totals)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] hover:bg-[#0952AD] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                        >
+                          <FileDown className="w-4 h-4" />
+                          <span>Download PDF Receipt</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Printable Official Admission & Fee Receipt Card */}
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                       <div className="h-1.5 bg-[#0B63CE]" />
                       <div className="p-6 sm:p-8 space-y-5">
@@ -1416,18 +1455,22 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                             MUHULA ROAD, NAMPOLOGOMA, BUTALEJA DISTRICT &middot; TEL: +256706280591 &middot; MOTTO: WITH KURAN WE LIVE
                           </p>
                           <div className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-4 py-1 text-xs font-bold text-[#135332]">
-                            OFFICIAL 2027 ADMISSION &amp; PAYMENT RECEIPT ({admResult.student.section_type || 'Day'} Section)
+                            {isDeferred
+                              ? `OFFICIAL 2027 ADMISSION CONFIRMATION (${admResult.student.section_type || 'Day'} Section)`
+                              : `OFFICIAL 2027 ADMISSION & PAYMENT RECEIPT (${admResult.student.section_type || 'Day'} Section)`}
                           </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex justify-between gap-2">
-                            <span className="font-semibold text-slate-700">Receipt No:</span>
-                            <span className="font-mono font-bold text-slate-900">{admResult.payment.receipt_number}</span>
+                            <span className="font-semibold text-slate-700">
+                              {isDeferred ? 'Registration Ref:' : 'Receipt No:'}
+                            </span>
+                            <span className="font-mono font-bold text-slate-900">{primaryReceipt.receipt_number}</span>
                           </div>
                           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex justify-between gap-2">
                             <span className="font-semibold text-slate-700">Admission Date:</span>
-                            <span className="font-mono text-slate-900">{admResult.payment.payment_date}</span>
+                            <span className="font-mono text-slate-900">{primaryReceipt.payment_date}</span>
                           </div>
                         </div>
 
@@ -1457,22 +1500,55 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                           </div>
                         </div>
 
-                        <div className="rounded-xl border border-emerald-200 bg-emerald-50 py-4 px-5 text-center">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
-                            Registration &amp; Tuition Amount Paid
+                        <div
+                          className={`rounded-xl border py-4 px-5 text-center ${
+                            isDeferred ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50'
+                          }`}
+                        >
+                          <p
+                            className={`text-xs font-semibold uppercase tracking-wide ${
+                              isDeferred ? 'text-amber-800' : 'text-emerald-800'
+                            }`}
+                          >
+                            {isDeferred
+                              ? 'Pending Payment — Deferred to Bursary Office'
+                              : 'Registration & Tuition Amount Paid'}
                           </p>
-                          <p className="mt-1 font-mono text-2xl font-extrabold text-[#135332] tabular-nums">
-                            {formatUgx(admResult.payment.amount_paid)}
+                          <p
+                            className={`mt-1 font-mono text-2xl font-extrabold tabular-nums ${
+                              isDeferred ? 'text-amber-900' : 'text-[#135332]'
+                            }`}
+                          >
+                            {formatUgx(admResult.totals.totalPaid)}
                           </p>
                         </div>
 
                         <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-slate-800">
-                          <strong>Amount in Words:</strong> {numberToUgxWords(admResult.payment.amount_paid)}
+                          <strong>Amount in Words:</strong> {numberToUgxWords(admResult.totals.totalPaid)}
                         </div>
+
+                        {multiPayments.length > 1 && (
+                          <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 space-y-2 text-xs">
+                            <p className="font-bold text-[#0B63CE] uppercase">Bursary Account Allocation</p>
+                            <div className="divide-y divide-blue-100">
+                              {multiPayments.map((mp) => (
+                                <div key={mp.id} className="py-1.5 flex items-center justify-between gap-3">
+                                  <span className="text-slate-700">
+                                    <strong>{mp.account_name || mp.payment_category}</strong>{' '}
+                                    <span className="font-mono text-slate-500">({mp.receipt_number})</span>
+                                  </span>
+                                  <span className="font-mono font-bold text-[#135332] tabular-nums">
+                                    {formatUgx(mp.amount_paid)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex justify-between">
-                            <span className="font-semibold text-slate-700">Class Termly Tuition:</span>
+                            <span className="font-semibold text-slate-700">Class Termly Assessment:</span>
                             <span className="font-mono font-semibold text-slate-900">{formatUgx(admResult.totals.termlyFee)}</span>
                           </div>
                           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex justify-between">
@@ -1487,30 +1563,39 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                           </div>
                           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex justify-between">
                             <span className="font-semibold text-slate-700">Payment Method:</span>
-                            <span className="font-semibold text-slate-900">{admResult.payment.payment_method}</span>
+                            <span className="font-semibold text-slate-900">
+                              {isDeferred ? 'Pay at Bursary Office' : primaryReceipt.payment_method}
+                            </span>
                           </div>
                         </div>
 
                         <div className="pt-4 flex flex-col sm:flex-row justify-between gap-4 text-xs text-slate-600">
-                          <p>Status: <strong className="text-[#135332]">Active in Student Registry &amp; Bursary Panel</strong></p>
+                          <p>
+                            Status:{' '}
+                            <strong className={isDeferred ? 'text-amber-700' : 'text-[#135332]'}>
+                              {isDeferred
+                                ? 'Registered Active — Payment Deferred to Bursary Office'
+                                : 'Active in Student Registry & Bursary Panel'}
+                            </strong>
+                          </p>
                           <p>Bursar Stamp / Verification: ______________________</p>
                         </div>
                       </div>
                       <div className="h-1.5 bg-[#16803C]" />
                     </div>
-                  );
-                })()}
 
-                <div className="no-print flex justify-center">
-                  <button
-                    type="button"
-                    onClick={resetAdmissionForm}
-                    className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-5 py-2.5 text-sm font-semibold text-slate-700 cursor-pointer"
-                  >
-                    Register Another Learner
-                  </button>
-                </div>
-              </div>
+                    <div className="no-print flex justify-center">
+                      <button
+                        type="button"
+                        onClick={resetAdmissionForm}
+                        className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-5 py-2.5 text-sm font-semibold text-slate-700 cursor-pointer"
+                      >
+                        Register Another Learner
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()
             ) : (
               /* Online Learner Admission & Payment Form */
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -1766,7 +1851,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setAdmAmountPaid(String(Math.max(FEES_2027.ADMISSION_FEE, Math.round(selectedClassFee / 2))))}
+                            onClick={() => setAdmAmountPaid(String(Math.round(selectedClassFee / 2)))}
                             className="rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 cursor-pointer"
                           >
                             Pay Half Installment
@@ -1778,19 +1863,26 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                           >
                             Admission Fee Only ({formatUgx(FEES_2027.ADMISSION_FEE)})
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setAdmAmountPaid('0')}
+                            className="rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 cursor-pointer"
+                          >
+                            Defer / Pay Later (UGX 0)
+                          </button>
                         </div>
                       )}
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div>
                           <label htmlFor="adm-amount" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Amount Paying Now (UGX) *
+                            Amount Paying Now (UGX · 0 or Any Amount) *
                           </label>
                           <input
                             id="adm-amount"
                             type="number"
                             required
-                            min={20000}
+                            min={0}
                             step={1000}
                             value={admAmountPaid}
                             onChange={(e) => setAdmAmountPaid(e.target.value)}

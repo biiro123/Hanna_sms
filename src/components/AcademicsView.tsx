@@ -70,7 +70,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
 
   const [studentId, setStudentId] = useState('');
-  const [termYear, setTermYear] = useState('Term 2 2026');
+  const [termYear, setTermYear] = useState('Term 1 2027');
   const [examName, setExamName] = useState('PLE Mock 1');
   const [englishScore, setEnglishScore] = useState('80');
   const [mathScore, setMathScore] = useState('82');
@@ -91,6 +91,8 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
   const [fromClassId, setFromClassId] = useState('');
   const [targetClassId, setTargetClassId] = useState('');
   const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
+  const [carryForwardBalance, setCarryForwardBalance] = useState(true);
+  const [preserveCustomFee, setPreserveCustomFee] = useState(false);
   const [promoting, setPromoting] = useState(false);
 
   useEffect(() => {
@@ -159,7 +161,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     setEditing(null);
     const p7Student = students.find((s) => s.class_label.startsWith('P7')) ?? students[0];
     setStudentId(p7Student ? String(p7Student.id) : '');
-    setTermYear('Term 2 2026');
+    setTermYear('Term 1 2027');
     setExamName(p7Student?.class_label.startsWith('P7') ? 'PLE Mock 1' : 'Mid-Term Exam');
     setEnglishScore('82');
     setMathScore('85');
@@ -310,15 +312,20 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     setError(null);
     setSuccessMsg(null);
     try {
-      const res = await apiFetch<{ promoted_count: number; target_class: string }>('/api/academics/promote', {
-        method: 'POST',
-        body: JSON.stringify({
-          student_ids: selectedStudentIds,
-          target_class_id: Number(targetClassId),
-        }),
-      });
+      const res = await apiFetch<{ promoted_count: number; target_class: string; message?: string }>(
+        '/api/academics/promote',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            student_ids: selectedStudentIds,
+            target_class_id: Number(targetClassId),
+            carry_forward_balance: carryForwardBalance,
+            preserve_custom_fee: preserveCustomFee,
+          }),
+        }
+      );
       setSelectedStudentIds([]);
-      setSuccessMsg(`Promoted ${res.promoted_count} student(s) to ${res.target_class}.`);
+      setSuccessMsg(res.message || `Promoted ${res.promoted_count} student(s) to ${res.target_class}.`);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to promote students.');
@@ -398,12 +405,12 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
 
   const markSheetTitle =
     mode === 'p7-marklist'
-      ? 'PRIMARY SEVEN (P7) UNEB PLE MARK LIST · TERM 2, 2026'
+      ? 'PRIMARY SEVEN (P7) UNEB PLE MARK LIST · TERM 1, 2027'
       : mode === 'others-marklist'
-        ? 'CLASS MARK LIST (NURSERY – P6) · TERM 2, 2026'
+        ? 'CLASS MARK LIST (NURSERY – P6) · TERM 1, 2027'
         : mode === 'results-marks'
-          ? 'ACADEMIC RESULTS SUMMARY · TERM 2, 2026'
-          : 'ACADEMIC EXAMINATION BROADSHEET · TERM 2, 2026';
+          ? 'ACADEMIC RESULTS SUMMARY · TERM 1, 2027'
+          : 'ACADEMIC EXAMINATION BROADSHEET · TERM 1, 2027';
 
   return (
     <div className="space-y-5">
@@ -744,6 +751,27 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
           </div>
 
+          <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 flex flex-wrap gap-5 text-xs text-slate-800">
+            <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+              <input
+                type="checkbox"
+                checked={carryForwardBalance}
+                onChange={(e) => setCarryForwardBalance(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+              />
+              <span>Roll forward existing fee balance into arrears &amp; add new class fees</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+              <input
+                type="checkbox"
+                checked={preserveCustomFee}
+                onChange={(e) => setPreserveCustomFee(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+              />
+              <span>Keep Director-negotiated custom tuition amount after promotion</span>
+            </label>
+          </div>
+
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -832,6 +860,9 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
                 onChange={(e) => setTermYear(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               >
+                <option value="Term 1 2027">Term 1 2027</option>
+                <option value="Term 2 2027">Term 2 2027</option>
+                <option value="Term 3 2027">Term 3 2027</option>
                 <option value="Term 1 2026">Term 1 2026</option>
                 <option value="Term 2 2026">Term 2 2026</option>
                 <option value="Term 3 2026">Term 3 2026</option>
@@ -1119,8 +1150,27 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
         title={editing ? `Update Marks — ${editing.student_name}` : 'Enter Student Exam Marks'}
         subtitle="Scores automatically compute UNEB 9-point grades, Aggregate, and Division."
         onClose={() => setModalOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="academics-mark-form"
+              disabled={saving}
+              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save Exam Marks'}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleSaveMark} className="space-y-4">
+        <form id="academics-mark-form" onSubmit={handleSaveMark} className="space-y-4">
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -1152,6 +1202,9 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
                 onChange={(e) => setTermYear(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               >
+                <option value="Term 1 2027">Term 1 2027</option>
+                <option value="Term 2 2027">Term 2 2027</option>
+                <option value="Term 3 2027">Term 3 2027</option>
                 <option value="Term 1 2026">Term 1 2026</option>
                 <option value="Term 2 2026">Term 2 2026</option>
                 <option value="Term 3 2026">Term 3 2026</option>
@@ -1244,22 +1297,6 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
           </div>
 
-          <div className="sticky -bottom-4 sm:-bottom-5 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-white/95 backdrop-blur border-t border-slate-200 z-10 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? 'Saving...' : 'Save Exam Marks'}
-            </button>
-          </div>
         </form>
       </Modal>
     </div>
