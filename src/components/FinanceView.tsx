@@ -6,6 +6,8 @@ import { downloadReceiptPdf } from '../shared/receiptPdf.ts';
 import {
   PAYMENT_ACCOUNT_META,
   getAccountNameForCategory,
+  isAdminOrDirector,
+  type AuthUser,
   type FinanceLedgerSummary,
   type FinancePayment,
   type PaymentCategory,
@@ -16,16 +18,19 @@ import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
 interface FinanceViewProps {
+  user: AuthUser;
   initialTab?: 'payments' | 'balances';
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
 }
 
 export const FinanceView: React.FC<FinanceViewProps> = ({
+  user,
   initialTab = 'payments',
   openCreateOnMount = false,
   onConsumeQuickAction,
 }) => {
+  const canDelete = isAdminOrDirector(user);
   const [payments, setPayments] = useState<FinancePayment[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
@@ -54,6 +59,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [notes, setNotes] = useState('');
 
   const [receiptPreview, setReceiptPreview] = useState<FinancePayment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<FinancePayment | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -173,13 +180,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
-  const handleDelete = async (p: FinancePayment) => {
-    if (!window.confirm(`Void receipt ${p.receipt_number} for ${p.student_name}?`)) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !canDelete) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/finance/${p.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/finance/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete payment.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -483,14 +495,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                             >
                               <Pencil className="w-4 h-4" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(p)}
-                              title="Void Payment"
-                              className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(p)}
+                                title="Void Payment & Archive to Recycle Bin"
+                                className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -880,6 +894,42 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
           );
         })()}
+      </Modal>
+
+      {/* Void / Archive Receipt Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Void Receipt & Move to Recycle Bin?"
+        subtitle={
+          deleteTarget
+            ? `${deleteTarget.receipt_number} · ${deleteTarget.student_name} (${formatUgx(deleteTarget.amount_paid)})`
+            : undefined
+        }
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+            >
+              {deleting ? 'Voiding...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          Voiding this receipt will recalculate the learner&apos;s balance and archive the transaction in the{' '}
+          <strong>Recycle Bin</strong> where only the Admin or Director can restore or purge it.
+        </p>
       </Modal>
     </div>
   );

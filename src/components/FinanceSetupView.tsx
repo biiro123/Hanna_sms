@@ -2,16 +2,18 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarCheck2, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type {
-  AcademicYear,
-  AuthUser,
-  FeeCategory,
-  FeeStructureItem,
-  SchoolClass,
-  SchoolTerm,
-  Student,
-  TermRolloverRecord,
+import {
+  isAdminOrDirector,
+  type AcademicYear,
+  type AuthUser,
+  type FeeCategory,
+  type FeeStructureItem,
+  type SchoolClass,
+  type SchoolTerm,
+  type Student,
+  type TermRolloverRecord,
 } from '../shared/types.ts';
+import { Modal } from './Modal.tsx';
 
 export type FinanceSetupTab = 'academic-year' | 'categories' | 'terms' | 'structure' | 'assign';
 
@@ -70,8 +72,11 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
   const [assignAmount, setAssignAmount] = useState('150000');
   const [assignBoardingAmount, setAssignBoardingAmount] = useState('400000');
   const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
+  const [rolloverConfirmLabel, setRolloverConfirmLabel] = useState<string | null>(null);
+  const [deletePrompt, setDeletePrompt] = useState<{ title: string; subtitle: string; endpoint: string } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
 
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminOrDirector(user);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -176,7 +181,7 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
     }
   };
 
-  const handleAdvanceTerm = async (e: React.FormEvent) => {
+  const handleAdvanceTerm = (e: React.FormEvent) => {
     e.preventDefault();
     const targetTerm = terms.find((t) => String(t.id) === rolloverTermId);
     const label = targetTerm ? `${targetTerm.term_name} ${targetTerm.academic_year}` : rolloverTermLabel.trim();
@@ -184,14 +189,13 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
       setError('Select or enter a target term label before advancing balances.');
       return;
     }
-    if (
-      !window.confirm(
-        `Advance all ${students.length} active learners to "${label}"?\n\nUnpaid balances will roll forward into arrears and new termly tuition will be added automatically.`
-      )
-    ) {
-      return;
-    }
+    setRolloverConfirmLabel(label);
+  };
 
+  const executeAdvanceTerm = async () => {
+    if (!rolloverConfirmLabel) return;
+    const label = rolloverConfirmLabel;
+    setRolloverConfirmLabel(null);
     setError(null);
     setSuccessMsg(null);
     setRollingOver(true);
@@ -216,6 +220,22 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to advance term.');
     } finally {
       setRollingOver(false);
+    }
+  };
+
+  const handleConfirmDeleteSetupItem = async () => {
+    if (!deletePrompt) return;
+    setDeletingItem(true);
+    setError(null);
+    try {
+      await apiFetch(deletePrompt.endpoint, { method: 'DELETE' });
+      setDeletePrompt(null);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete item.');
+      setDeletePrompt(null);
+    } finally {
+      setDeletingItem(false);
     }
   };
 
@@ -398,10 +418,13 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
                       {isAdmin && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/finance/academic-years/${y.id}`, { method: 'DELETE' });
-                            await loadAll();
-                          }}
+                          onClick={() =>
+                            setDeletePrompt({
+                              title: 'Move Academic Year to Recycle Bin?',
+                              subtitle: y.year_name,
+                              endpoint: `/api/finance/academic-years/${y.id}`,
+                            })
+                          }
                           className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -482,10 +505,13 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
                       {isAdmin && c.name !== 'Tuition Fees' && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/finance/fee-categories/${c.id}`, { method: 'DELETE' });
-                            await loadAll();
-                          }}
+                          onClick={() =>
+                            setDeletePrompt({
+                              title: 'Move Fee Category to Recycle Bin?',
+                              subtitle: c.name,
+                              endpoint: `/api/finance/fee-categories/${c.id}`,
+                            })
+                          }
                           className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -665,10 +691,13 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
                           {isAdmin && (
                             <button
                               type="button"
-                              onClick={async () => {
-                                await apiFetch(`/api/finance/terms/${t.id}`, { method: 'DELETE' });
-                                await loadAll();
-                              }}
+                              onClick={() =>
+                                setDeletePrompt({
+                                  title: 'Move School Term to Recycle Bin?',
+                                  subtitle: `${t.term_name} ${t.academic_year}`,
+                                  endpoint: `/api/finance/terms/${t.id}`,
+                                })
+                              }
                               className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -814,10 +843,13 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
                       {isAdmin && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/finance/fee-structures/${fs.id}`, { method: 'DELETE' });
-                            await loadAll();
-                          }}
+                          onClick={() =>
+                            setDeletePrompt({
+                              title: 'Move Fee Structure to Recycle Bin?',
+                              subtitle: `${fs.class_label} · ${fs.category_name} (${fs.term_year})`,
+                              endpoint: `/api/finance/fee-structures/${fs.id}`,
+                            })
+                          }
                           className="p-1.5 rounded text-slate-500 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -959,6 +991,70 @@ export const FinanceSetupView: React.FC<FinanceSetupViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Advance Term Confirmation Modal */}
+      <Modal
+        open={Boolean(rolloverConfirmLabel)}
+        title="Confirm Next-Term Balance Rollover"
+        subtitle={rolloverConfirmLabel ? `Target Term: ${rolloverConfirmLabel}` : undefined}
+        onClose={() => setRolloverConfirmLabel(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setRolloverConfirmLabel(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void executeAdvanceTerm()}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              Advance {students.length} Learners
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          Advance all <strong>{students.length}</strong> active learners into{' '}
+          <strong>{rolloverConfirmLabel}</strong>? Unpaid balances will carry forward into arrears and new termly
+          tuition will be added automatically.
+        </p>
+      </Modal>
+
+      {/* Delete Setup Item Modal */}
+      <Modal
+        open={Boolean(deletePrompt)}
+        title={deletePrompt?.title ?? 'Move Item to Recycle Bin?'}
+        subtitle={deletePrompt?.subtitle}
+        onClose={() => setDeletePrompt(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeletePrompt(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deletingItem}
+              onClick={() => void handleConfirmDeleteSetupItem()}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+            >
+              {deletingItem ? 'Archiving...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          This configuration item will be archived in the <strong>Recycle Bin</strong> where only the Admin or Director
+          can restore or permanently remove it.
+        </p>
+      </Modal>
     </div>
   );
 };

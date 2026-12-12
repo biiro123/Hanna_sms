@@ -4,6 +4,7 @@ import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
 import {
   hasPermission,
+  isAdminOrDirector,
   type AuthUser,
   type SchoolClass,
   type StaffMember,
@@ -57,8 +58,10 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
   const [teacherId, setTeacherId] = useState('');
   const [tuitionFee, setTuitionFee] = useState('180000');
   const [boardingTuitionFee, setBoardingTuitionFee] = useState('450000');
+  const [deleteTarget, setDeleteTarget] = useState<SchoolClass | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminOrDirector(user);
   const canEditClass = isAdmin || hasPermission(user, 'classes') || hasPermission(user, 'finance');
   const canEditFee = isAdmin || hasPermission(user, 'finance');
   const isFinanceAuthorized = hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
@@ -152,13 +155,18 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     }
   };
 
-  const handleDelete = async (c: SchoolClass) => {
-    if (!window.confirm(`Delete class ${c.full_label}?`)) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/classes/${c.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/classes/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete class.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -285,8 +293,8 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                           {isAdmin && (
                             <button
                               type="button"
-                              onClick={() => void handleDelete(c)}
-                              title="Delete Class"
+                              onClick={() => setDeleteTarget(c)}
+                              title="Move Class to Recycle Bin"
                               className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -480,6 +488,37 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
             </div>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Move Class to Recycle Bin?"
+        subtitle={deleteTarget ? deleteTarget.full_label : undefined}
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+            >
+              {deleting ? 'Archiving...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          This class stream will be archived in the <strong>Recycle Bin</strong> and can be restored anytime by the
+          Admin or Director. (Classes with active students must be emptied or promoted first.)
+        </p>
       </Modal>
     </div>
   );

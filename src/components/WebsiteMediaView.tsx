@@ -69,6 +69,7 @@ export const WebsiteMediaView: React.FC = () => {
   const [editCaption, setEditCaption] = useState('');
   const [editCategory, setEditCategory] = useState<MediaCategory>('Campus');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<WebsiteMediaItem | null>(null);
 
   // Hidden per-card replace file inputs
   const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
@@ -139,7 +140,9 @@ export const WebsiteMediaView: React.FC = () => {
     }
   };
 
-  const handleDelete = async (item: WebsiteMediaItem) => {
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const item = deleteTarget;
     setFeedback(null);
     setBusySlot(item.slot_key);
     try {
@@ -147,12 +150,14 @@ export const WebsiteMediaView: React.FC = () => {
         method: 'DELETE',
       });
       setItems((prev) => prev.filter((entry) => entry.id !== item.id));
-      setFeedback({ ok: true, text: res.message || `Removed "${item.filename}".` });
+      setDeleteTarget(null);
+      setFeedback({ ok: true, text: res.message || `Moved "${item.filename}" to Recycle Bin.` });
     } catch (err) {
       setFeedback({
         ok: false,
         text: err instanceof Error ? err.message : 'Unable to delete photo.',
       });
+      setDeleteTarget(null);
     } finally {
       setBusySlot(null);
     }
@@ -618,8 +623,8 @@ export const WebsiteMediaView: React.FC = () => {
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void handleDelete(item)}
-                        title="Remove custom photo"
+                        onClick={() => setDeleteTarget(item)}
+                        title="Move custom photo to Recycle Bin"
                         className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 text-xs font-medium text-red-700 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -706,6 +711,38 @@ export const WebsiteMediaView: React.FC = () => {
             />
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Photo Confirmation Modal */}
+      <Modal
+        open={deleteTarget !== null}
+        title="Move Gallery Photo to Recycle Bin?"
+        subtitle={deleteTarget ? `${deleteTarget.title} (${deleteTarget.filename})` : undefined}
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(deleteTarget && busySlot === deleteTarget.slot_key)}
+              onClick={() => void handleConfirmDelete()}
+              className="rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+            >
+              {deleteTarget && busySlot === deleteTarget.slot_key ? 'Archiving...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          This uploaded photo will be removed from the live website and archived in the <strong>Recycle Bin</strong>{' '}
+          where only the Admin or Director can restore or permanently delete it.
+        </p>
       </Modal>
     </div>
   );

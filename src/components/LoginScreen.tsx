@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { apiFetch, setAuthToken } from '../lib/api.ts';
+import { apiFetch, saveAuthSession } from '../lib/api.ts';
 import type { AuthUser } from '../shared/types.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
@@ -44,7 +44,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         method: 'POST',
         body: JSON.stringify({ username, password }),
       });
-      setAuthToken(res.token);
+      saveAuthSession(res.token, res.user);
       onAuthenticated(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
@@ -69,7 +69,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           teacherPassword,
         }),
       });
-      setAuthToken(res.token);
+      saveAuthSession(res.token, res.user);
       onSetupComplete();
       onAuthenticated(res.user);
     } catch (err) {

@@ -183,6 +183,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
 
   // Online Admission state (2027 Day & Boarding Fee Structure)
   const [admFullName, setAdmFullName] = useState('');
+  const [admLin, setAdmLin] = useState('');
   const [admGender, setAdmGender] = useState<'Male' | 'Female'>('Male');
   const [admDob, setAdmDob] = useState('2015-05-14');
   const [admClassId, setAdmClassId] = useState('');
@@ -370,6 +371,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
         method: 'POST',
         body: JSON.stringify({
           full_name: admFullName,
+          lin: admLin.trim(),
           gender: admGender,
           date_of_birth: admDob,
           class_id: Number(admClassId),
@@ -397,6 +399,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   const resetAdmissionForm = () => {
     setAdmResult(null);
     setAdmFullName('');
+    setAdmLin('');
     setAdmGuardianName('');
     setAdmGuardianPhone('');
     setAdmPhotoPath(null);
@@ -1710,6 +1713,20 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                             value={admDob}
                             onChange={(e) => setAdmDob(e.target.value)}
                             className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#135332] focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label htmlFor="adm-lin" className="block text-xs font-semibold text-slate-700 mb-1">
+                            Learner Identification Number (LIN &mdash; Optional)
+                          </label>
+                          <input
+                            id="adm-lin"
+                            type="text"
+                            value={admLin}
+                            onChange={(e) => setAdmLin(e.target.value)}
+                            placeholder="Enter learner's UNEB / EMIS LIN if already issued"
+                            className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-mono uppercase focus:border-[#135332] focus:outline-none"
                           />
                         </div>
 

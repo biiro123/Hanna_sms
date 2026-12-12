@@ -13,11 +13,12 @@ import {
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx, numberToUgxWords } from '../shared/grading.ts';
 import { downloadStaffPaymentReceiptPdf } from '../shared/receiptPdf.ts';
-import type {
-  AuthUser,
-  StaffMember,
-  StaffPayment,
-  StaffPaymentDemandSummary,
+import {
+  isAdminOrDirector,
+  type AuthUser,
+  type StaffMember,
+  type StaffPayment,
+  type StaffPaymentDemandSummary,
 } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
@@ -51,7 +52,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
   openCreateOnMount = false,
   onConsumeQuickAction,
 }) => {
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminOrDirector(user);
 
   const [mode, setMode] = useState<StaffPaymentMode>(initialMode);
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -90,6 +91,8 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
 
   // Official Printable Receipt Modal
   const [receiptPreview, setReceiptPreview] = useState<StaffPayment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StaffPayment | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     setMode(initialMode);
@@ -229,13 +232,18 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
     }
   };
 
-  const handleDelete = async (p: StaffPayment) => {
-    if (!isAdmin) return;
+  const handleConfirmDelete = async () => {
+    if (!isAdmin || !deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/staff-payments/${p.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/staff-payments/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete payment voucher.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -597,8 +605,8 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
                             {isAdmin && (
                               <button
                                 type="button"
-                                onClick={() => void handleDelete(p)}
-                                title="Delete voucher"
+                                onClick={() => setDeleteTarget(p)}
+                                title="Move voucher to Recycle Bin"
                                 className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -917,6 +925,42 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Delete Staff Payment Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Move Salary Voucher to Recycle Bin?"
+        subtitle={
+          deleteTarget
+            ? `${deleteTarget.voucher_number} · ${deleteTarget.staff_name} (${formatUgx(deleteTarget.amount_paid)})`
+            : undefined
+        }
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+            >
+              {deleting ? 'Archiving...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          This staff payment voucher will be archived in the <strong>Recycle Bin</strong> where only the Admin or
+          Director can restore or permanently remove it.
+        </p>
       </Modal>
     </div>
   );

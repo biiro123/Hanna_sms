@@ -7,6 +7,7 @@ import {
   isUpperPrimaryEligible,
   scoreToPleGrade,
 } from '../src/shared/grading.ts';
+import { computeStudentIdValidity } from '../src/shared/types.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'hanna_sms.db');
@@ -38,7 +39,7 @@ function initSchema(db: DatabaseSync): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
       full_name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin', 'bursar', 'teacher')),
+      role TEXT NOT NULL CHECK (role IN ('admin', 'director', 'bursar', 'teacher')),
       password_hash TEXT NOT NULL,
       assigned_class TEXT,
       permissions TEXT,
@@ -174,6 +175,9 @@ function initSchema(db: DatabaseSync): void {
   if (!colNames.has('passport_photo')) {
     db.exec('ALTER TABLE staff ADD COLUMN passport_photo TEXT');
   }
+  if (!colNames.has('nin')) {
+    db.exec("ALTER TABLE staff ADD COLUMN nin TEXT NOT NULL DEFAULT ''");
+  }
 
   const classCols = db.prepare('PRAGMA table_info(classes)').all() as Array<{ name: string }>;
   const classColNames = new Set(classCols.map((c) => c.name));
@@ -210,6 +214,68 @@ function initSchema(db: DatabaseSync): void {
   if (!studentColNames.has('fee_notes')) {
     db.exec("ALTER TABLE students ADD COLUMN fee_notes TEXT NOT NULL DEFAULT ''");
   }
+  if (!studentColNames.has('lin')) {
+    db.exec("ALTER TABLE students ADD COLUMN lin TEXT NOT NULL DEFAULT ''");
+  }
+  if (!studentColNames.has('id_issued_year')) {
+    db.exec('ALTER TABLE students ADD COLUMN id_issued_year INTEGER');
+  }
+  if (!studentColNames.has('id_valid_until_year')) {
+    db.exec('ALTER TABLE students ADD COLUMN id_valid_until_year INTEGER');
+  }
+
+  // Backfill missing student ID issued/valid years cleanly
+  const studentsNeedingIdDates = db
+    .prepare(
+      `SELECT s.id, s.admission_date, s.id_issued_year, s.id_valid_until_year, c.class_name
+       FROM students s JOIN classes c ON c.id = s.class_id
+       WHERE s.id_issued_year IS NULL OR s.id_valid_until_year IS NULL`
+    )
+    .all() as Array<{
+    id: number;
+    admission_date: string;
+    id_issued_year: number | null;
+    id_valid_until_year: number | null;
+    class_name: string;
+  }>;
+  if (studentsNeedingIdDates.length > 0) {
+    const updDates = db.prepare('UPDATE students SET id_issued_year = ?, id_valid_until_year = ? WHERE id = ?');
+    for (const s of studentsNeedingIdDates) {
+      const admYr = Number.parseInt(String(s.admission_date || '').slice(0, 4), 10);
+      const calc = computeStudentIdValidity(s.class_name, s.id_issued_year ?? (Number.isFinite(admYr) ? admYr : undefined));
+      updDates.run(calc.issuedYear, calc.validUntilYear, s.id);
+    }
+  }
+
+  // Migrate users CHECK constraint to support 'director' role safely if needed
+  const usersSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql?: string } | undefined;
+  if (usersSqlRow?.sql && !usersSqlRow.sql.includes("'director'")) {
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL UNIQUE,
+          full_name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin', 'director', 'bursar', 'teacher')),
+          password_hash TEXT NOT NULL,
+          assigned_class TEXT,
+          permissions TEXT,
+          status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO users_new (id, username, full_name, role, password_hash, assigned_class, permissions, status, created_at)
+        SELECT id, username, full_name, role, password_hash, assigned_class, permissions, status, created_at FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+      db.exec('COMMIT');
+    } catch {
+      db.exec('ROLLBACK');
+    }
+  }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   const userColNames = new Set(userCols.map((c) => c.name));
@@ -221,6 +287,37 @@ function initSchema(db: DatabaseSync): void {
   const payColNames = new Set(payCols.map((c) => c.name));
   if (!payColNames.has('payment_category')) {
     db.exec("ALTER TABLE finance_payments ADD COLUMN payment_category TEXT NOT NULL DEFAULT 'Tuition Fees'");
+  }
+
+  const markCols = db.prepare('PRAGMA table_info(academic_marks)').all() as Array<{ name: string }>;
+  const markColNames = new Set(markCols.map((c) => c.name));
+  if (!markColNames.has('mid_english')) {
+    db.exec(`
+      ALTER TABLE academic_marks ADD COLUMN mid_english REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN mid_math REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN mid_science REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN mid_sst REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN end_english REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN end_math REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN end_science REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN end_sst REAL NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN mid_term_saved INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE academic_marks ADD COLUMN end_term_saved INTEGER NOT NULL DEFAULT 0;
+    `);
+    db.exec(`
+      UPDATE academic_marks SET
+        mid_english = MIN(40, ROUND(english_score * 0.4)),
+        mid_math = MIN(40, ROUND(math_score * 0.4)),
+        mid_science = MIN(40, ROUND(science_score * 0.4)),
+        mid_sst = MIN(40, ROUND(sst_score * 0.4)),
+        end_english = MAX(0, english_score - MIN(40, ROUND(english_score * 0.4))),
+        end_math = MAX(0, math_score - MIN(40, ROUND(math_score * 0.4))),
+        end_science = MAX(0, science_score - MIN(40, ROUND(science_score * 0.4))),
+        end_sst = MAX(0, sst_score - MIN(40, ROUND(sst_score * 0.4))),
+        mid_term_saved = 1,
+        end_term_saved = 1
+      WHERE mid_term_saved = 0 AND (english_score > 0 OR math_score > 0 OR science_score > 0 OR sst_score > 0);
+    `);
   }
 
   db.exec(`
@@ -390,6 +487,30 @@ function initSchema(db: DatabaseSync): void {
       category TEXT NOT NULL DEFAULT 'Campus' CHECK (category IN ('Campus', 'Pupils', 'Classrooms', 'Sports & Masjid')),
       is_custom INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS recycle_bin (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type TEXT NOT NULL,
+      entity_id INTEGER NOT NULL,
+      display_name TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      deleted_by TEXT NOT NULL,
+      deleted_by_role TEXT NOT NULL,
+      deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      category TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      target_id TEXT NOT NULL DEFAULT '',
+      actor_name TEXT NOT NULL,
+      read_by_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 
@@ -717,6 +838,44 @@ export function generateNextReceiptNumber(db: DatabaseSync): string {
   return candidate;
 }
 
+export function generateNextStaffId(db: DatabaseSync): string {
+  const rows = db.prepare("SELECT staff_id FROM staff WHERE staff_id LIKE 'STF-%'").all() as Array<{ staff_id: string }>;
+  let maxNum = 0;
+  for (const r of rows) {
+    const parsed = Number.parseInt(r.staff_id.slice(4), 10);
+    if (Number.isFinite(parsed) && parsed > maxNum) maxNum = parsed;
+  }
+  let nextNum = maxNum + 1;
+  let candidate = `STF-${String(nextNum).padStart(3, '0')}`;
+  const check = db.prepare('SELECT 1 FROM staff WHERE staff_id = ?');
+  while (check.get(candidate)) {
+    nextNum += 1;
+    candidate = `STF-${String(nextNum).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
+export function generateNextExpenseCode(db: DatabaseSync): string {
+  const year = new Date().getFullYear();
+  const prefix = `EXP-${year}-`;
+  const rows = db
+    .prepare('SELECT expense_code FROM expenses WHERE expense_code LIKE ?')
+    .all(`${prefix}%`) as Array<{ expense_code: string }>;
+  let maxNum = 0;
+  for (const r of rows) {
+    const parsed = Number.parseInt(r.expense_code.slice(prefix.length), 10);
+    if (Number.isFinite(parsed) && parsed > maxNum) maxNum = parsed;
+  }
+  let nextNum = maxNum + 1;
+  let candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
+  const check = db.prepare('SELECT 1 FROM expenses WHERE expense_code = ?');
+  while (check.get(candidate)) {
+    nextNum += 1;
+    candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
 export const STUDENT_CURRENT_TERM_FEE_SQL = `COALESCE(
   s.custom_fee,
   (
@@ -831,6 +990,34 @@ export function recordActivityLog(
     entry.details,
     entry.ip_address ?? '127.0.0.1'
   );
+}
+
+export function recordTransactionNotification(
+  db: DatabaseSync,
+  entry: {
+    title: string;
+    message: string;
+    category: string;
+    entity_type: string;
+    target_id?: string | null;
+    actor_name: string;
+  }
+): void {
+  try {
+    db.prepare(
+      `INSERT INTO notifications (title, message, category, entity_type, target_id, actor_name)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(
+      entry.title.slice(0, 120),
+      entry.message.slice(0, 400),
+      entry.category.slice(0, 60),
+      entry.entity_type.slice(0, 60),
+      String(entry.target_id ?? '').slice(0, 80),
+      entry.actor_name.slice(0, 100)
+    );
+  } catch {
+    // Best-effort notification log so transactions never abort
+  }
 }
 
 function seedDatabaseIfEmpty(db: DatabaseSync): void {
@@ -992,10 +1179,13 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
     const insertMark = db.prepare(
       `INSERT INTO academic_marks (
          student_id, term_year, exam_name,
+         mid_english, mid_math, mid_science, mid_sst,
+         end_english, end_math, end_science, end_sst,
+         mid_term_saved, end_term_saved,
          english_score, math_score, science_score, sst_score,
          english_grade, math_grade, science_grade, sst_grade,
          total_marks, aggregate_score, division, recorded_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     const marksSeeds: Array<[string, string, string, number, number, number, number, string]> = [
@@ -1022,10 +1212,22 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
     for (const m of marksSeeds) {
       const studentId = studentMap.get(m[0])!;
       const res = calculatePleResults(m[3], m[4], m[5], m[6]);
+      const midE = Math.min(40, Math.round(m[3] * 0.4));
+      const midM = Math.min(40, Math.round(m[4] * 0.4));
+      const midS = Math.min(40, Math.round(m[5] * 0.4));
+      const midO = Math.min(40, Math.round(m[6] * 0.4));
       insertMark.run(
         studentId,
         m[1],
         m[2],
+        midE,
+        midM,
+        midS,
+        midO,
+        Math.max(0, m[3] - midE),
+        Math.max(0, m[4] - midM),
+        Math.max(0, m[5] - midS),
+        Math.max(0, m[6] - midO),
         m[3],
         m[4],
         m[5],

@@ -13,6 +13,7 @@ import {
 import { apiFetch } from '../lib/api.ts';
 import {
   hasPermission,
+  isAdminOrDirector,
   type AuthUser,
   type SchoolClass,
   type StudentAttendanceRecord,
@@ -31,7 +32,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   user,
   initialMode = 'teachers',
 }) => {
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminOrDirector(user);
   const canViewTeachers = hasPermission(user, 'attendance_teachers');
   const canMarkStudents = hasPermission(user, 'attendance_students');
 

@@ -17,8 +17,10 @@ import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
 import { downloadStudentIdCardPdf } from '../shared/idCardPdf.ts';
 import {
+  computeStudentIdValidity,
   FEES_2027,
   hasPermission,
+  isAdminOrDirector,
   type AcademicMark,
   type AuthUser,
   type FinancePayment,
@@ -119,9 +121,13 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   const [idCardStudent, setIdCardStudent] = useState<Student | null>(null);
   const [exportingIdPdf, setExportingIdPdf] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Form fields
   const [admissionNumber, setAdmissionNumber] = useState('');
+  const [lin, setLin] = useState('');
+  const [idIssuedYear, setIdIssuedYear] = useState(String(new Date().getFullYear()));
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState<'Male' | 'Female'>('Female');
   const [dateOfBirth, setDateOfBirth] = useState('2015-05-15');
@@ -142,7 +148,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   const isFinanceAuthorized = hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
   const canEdit = hasPermission(user, 'students');
-  const canDelete = user.role === 'admin';
+  const canDelete = isAdminOrDirector(user);
+
+  const selectedFormClassLabel = classes.find((c) => String(c.id) === classId)?.full_label || '';
+  const parsedIssuedYear = Number.parseInt(idIssuedYear, 10) || new Date().getFullYear();
+  const computedValidUntilYear = computeStudentIdValidity(selectedFormClassLabel, parsedIssuedYear).validUntilYear;
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -187,6 +197,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const openCreateModal = useCallback(() => {
     setEditing(null);
     setAdmissionNumber('');
+    setLin('');
+    setIdIssuedYear(String(new Date().getFullYear()));
     setFullName('');
     setGender('Female');
     setDateOfBirth('2015-05-15');
@@ -219,6 +231,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const openEditModal = (s: Student) => {
     setEditing(s);
     setAdmissionNumber(s.admission_number);
+    setLin(s.lin || '');
+    setIdIssuedYear(
+      String(s.id_issued_year || Number.parseInt((s.admission_date || '').slice(0, 4), 10) || new Date().getFullYear())
+    );
     setFullName(s.full_name);
     setGender(s.gender);
     setDateOfBirth(s.date_of_birth);
@@ -282,6 +298,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     try {
       const payload: Record<string, unknown> = {
         admission_number: editing ? admissionNumber.trim() : admissionNumber.trim() || 'AUTO',
+        lin: lin.trim(),
+        id_issued_year: parsedIssuedYear,
+        id_valid_until_year: computedValidUntilYear,
         full_name: fullName.trim(),
         gender,
         date_of_birth: dateOfBirth,
@@ -330,15 +349,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     }
   };
 
-  const handleDelete = async (s: Student) => {
-    if (!window.confirm(`Remove student ${s.full_name} (${s.admission_number}) and all associated records?`)) {
-      return;
-    }
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
     try {
-      await apiFetch(`/api/students/${s.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/students/${deleteTarget.id}`, { method: 'DELETE' });
+      setSuccessMsg(`Moved ${deleteTarget.full_name} (${deleteTarget.admission_number}) to the Recycle Bin.`);
+      setDeleteTarget(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove student.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -529,8 +553,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => void handleDelete(s)}
-                            title="Delete Student"
+                            onClick={() => setDeleteTarget(s)}
+                            title="Move Student to Recycle Bin"
                             className="inline-flex items-center gap-1 rounded-md bg-red-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-600 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -668,6 +692,38 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 placeholder="e.g. Nakato Grace"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Learner Identification Number (LIN)
+              </label>
+              <input
+                type="text"
+                value={lin}
+                onChange={(e) => setLin(e.target.value)}
+                placeholder="e.g. 102938475612"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono uppercase focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">ID Year Issued</label>
+              <input
+                type="number"
+                min={2020}
+                max={2045}
+                value={idIssuedYear}
+                onChange={(e) => setIdIssuedYear(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
+              />
+            </div>
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex flex-col justify-center">
+              <span className="text-[11px] font-medium text-emerald-800">Auto ID Card Validity</span>
+              <span className="font-mono text-xs font-bold text-emerald-900">
+                Valid up to P.7 ({computedValidUntilYear})
+              </span>
             </div>
           </div>
 
@@ -896,6 +952,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   <p className="font-medium text-slate-900">
                     {profileData.student.gender} · {profileData.student.date_of_birth}
                   </p>
+                  <p className="font-mono text-xs text-slate-600 mt-0.5">
+                    LIN: {profileData.student.lin?.trim() || 'Not Assigned'}
+                  </p>
                 </div>
                 <div>
                   <p className="text-xs text-slate-500">Guardian</p>
@@ -903,8 +962,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   <p className="font-mono text-xs text-slate-500">{profileData.student.guardian_phone}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Admission Date</p>
+                  <p className="text-xs text-slate-500">Admission &amp; ID Validity</p>
                   <p className="font-mono text-slate-900">{profileData.student.admission_date}</p>
+                  <p className="font-mono text-[11px] font-semibold text-emerald-700">
+                    Issued {profileData.student.id_issued_year || Number.parseInt((profileData.student.admission_date || '').slice(0, 4), 10) || new Date().getFullYear()} &middot; Valid up to P.7 (
+                    {profileData.student.id_valid_until_year ||
+                      computeStudentIdValidity(
+                        profileData.student.class_label || '',
+                        profileData.student.id_issued_year || Number.parseInt((profileData.student.admission_date || '').slice(0, 4), 10) || new Date().getFullYear()
+                      ).validUntilYear}
+                    )
+                  </p>
                   <button
                     type="button"
                     onClick={() => {
@@ -1054,51 +1122,100 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           ) : undefined
         }
       >
-        {idCardStudent && (
-          <div className="space-y-4">
-            <div className="mx-auto max-w-sm rounded-xl border border-slate-300 bg-white overflow-hidden shadow-sm">
-              <div className="bg-[#135332] px-4 py-3 text-white flex items-center gap-3">
-                <div className="bg-white rounded-md p-1 shrink-0">
-                  <SchoolCrest className="w-10 h-9" />
+        {idCardStudent && (() => {
+          const issuedYr =
+            idCardStudent.id_issued_year ||
+            Number.parseInt((idCardStudent.admission_date || '').slice(0, 4), 10) ||
+            new Date().getFullYear();
+          const validUntilYr =
+            idCardStudent.id_valid_until_year ||
+            computeStudentIdValidity(idCardStudent.class_label || '', issuedYr).validUntilYear;
+          return (
+            <div className="space-y-4">
+              <div className="mx-auto max-w-sm rounded-xl border border-slate-300 bg-white overflow-hidden shadow-sm">
+                <div className="bg-[#135332] px-4 py-3 text-white flex items-center gap-3">
+                  <div className="bg-white rounded-md p-1 shrink-0">
+                    <SchoolCrest className="w-10 h-9" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-display text-xs font-extrabold tracking-wide uppercase truncate">
+                      HANNA ISLAMIC PRIMARY SCHOOL
+                    </p>
+                    <p className="text-[11px] text-emerald-100">Official Student Identity Card</p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="font-display text-xs font-extrabold tracking-wide uppercase truncate">
-                    HANNA ISLAMIC PRIMARY SCHOOL
-                  </p>
-                  <p className="text-[11px] text-emerald-100">Official Student Identity Card</p>
-                </div>
-              </div>
 
-              <div className="p-5 flex items-center gap-4">
-                <div className="w-20 h-24 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
-                  <AuthPhoto
-                    src={idCardStudent.passport_photo}
-                    alt={idCardStudent.full_name}
-                    className="w-20 h-24 object-cover"
-                    fallbackText="No Photo"
-                  />
+                <div className="p-5 flex items-center gap-4">
+                  <div className="w-20 h-24 rounded-lg border border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                    <AuthPhoto
+                      src={idCardStudent.passport_photo}
+                      alt={idCardStudent.full_name}
+                      className="w-20 h-24 object-cover"
+                      fallbackText="No Photo"
+                    />
+                  </div>
+                  <div className="min-w-0 space-y-1 text-xs">
+                    <p className="font-display text-base font-bold text-slate-900 leading-tight">
+                      {idCardStudent.full_name}
+                    </p>
+                    <p className="font-mono font-semibold text-blue-700">{idCardStudent.admission_number}</p>
+                    <p className="font-mono text-[11px] text-slate-800">
+                      LIN: <span className="font-semibold">{idCardStudent.lin?.trim() || 'Not Assigned'}</span>
+                    </p>
+                    <p className="font-semibold text-slate-800 uppercase">
+                      Class: {idCardStudent.class_label} · {idCardStudent.section_type || 'Day'}
+                    </p>
+                    <p className="text-slate-600">
+                      {idCardStudent.gender} · Guardian: {idCardStudent.guardian_name}
+                    </p>
+                    <p className="font-mono text-slate-500">{idCardStudent.guardian_phone}</p>
+                  </div>
                 </div>
-                <div className="min-w-0 space-y-1 text-xs">
-                  <p className="font-display text-base font-bold text-slate-900 leading-tight">
-                    {idCardStudent.full_name}
-                  </p>
-                  <p className="font-mono font-semibold text-blue-700">{idCardStudent.admission_number}</p>
-                  <p className="font-semibold text-slate-800 uppercase">
-                    Class: {idCardStudent.class_label} · {idCardStudent.section_type || 'Day'}
-                  </p>
-                  <p className="text-slate-600">
-                    {idCardStudent.gender} · Guardian: {idCardStudent.guardian_name}
-                  </p>
-                  <p className="font-mono text-slate-500">{idCardStudent.guardian_phone}</p>
-                </div>
-              </div>
 
-              <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 flex items-center justify-between text-[11px] text-slate-600">
-                <span>Status: {idCardStudent.status}</span>
-                <span>Valid 2027/2028 Academic Year</span>
+                <div className="border-t border-slate-200 bg-slate-50 px-4 py-2 flex items-center justify-between text-[11px] text-slate-700 font-medium">
+                  <span>Issued: {issuedYr}</span>
+                  <span className="font-mono font-bold text-[#135332]">Valid up to P.7 ({validUntilYr})</span>
+                </div>
               </div>
             </div>
-          </div>
+          );
+        })()}
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Move Student to Recycle Bin"
+        subtitle={deleteTarget ? `${deleteTarget.full_name} (${deleteTarget.admission_number})` : undefined}
+        maxWidthClass="max-w-md"
+        onClose={() => !deleting && setDeleteTarget(null)}
+        footer={
+          deleteTarget ? (
+            <>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? 'Removing...' : 'Move to Recycle Bin'}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        {deleteTarget && (
+          <p className="text-sm text-slate-700">
+            Remove <strong>{deleteTarget.full_name}</strong> from active enrollment? Their profile, fee receipts, and exam
+            marks will be archived safely in the Admin &amp; Director Recycle Bin and can be restored anytime.
+          </p>
         )}
       </Modal>
     </div>

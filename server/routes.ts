@@ -6,9 +6,10 @@ import { Router } from 'express';
 import {
   getClientIp,
   hashPassword,
+  isRecycleBinAuthorized,
+  requireAdminOrDirector,
   requireAuth,
   requirePermission,
-  requireRole,
   signAuthToken,
   verifyAuthToken,
   verifyEnvAdminPasscode,
@@ -18,12 +19,15 @@ import {
 import { broadcastChatDelete, broadcastChatMessage } from './chatWs.ts';
 import {
   generateNextAdmissionNumber,
+  generateNextExpenseCode,
   generateNextReceiptNumber,
+  generateNextStaffId,
   getDb,
   getKampalaDateAndTime,
   recalculateClassBalances,
   recalculateStudentBalance,
   recordActivityLog,
+  recordTransactionNotification,
   rollForwardStudentAccount,
   STUDENT_CURRENT_TERM_FEE_SQL,
   STUDENT_CYCLE_PAID_SQL,
@@ -37,6 +41,7 @@ import {
 } from '../src/shared/grading.ts';
 import { buildSystemManualPdfBytes } from '../src/shared/systemManualPdf.ts';
 import {
+  computeStudentIdValidity,
   FEES_2027,
   getAccountNameForCategory,
   getDefaultPermissionsForRole,
@@ -49,6 +54,7 @@ import {
   type DashboardRevenueCategoryItem,
   type PaymentCategory,
   type PermissionKey,
+  type RecycleBinEntityType,
   type ReportCardSubjectRow,
   type StaffPayment,
   type StaffPaymentDemandSummary,
@@ -73,6 +79,51 @@ export function createApiRouter(): Router {
   const router = Router();
   const db = getDb();
   const UPLOADS_ROOT = path.resolve(process.cwd(), 'data', 'uploads');
+
+  const archiveToRecycleBin = (opts: {
+    entityType: RecycleBinEntityType;
+    entityId: number;
+    displayName: string;
+    summary: string;
+    payload: unknown;
+    user: AuthUser;
+  }) => {
+    db.prepare(
+      `INSERT INTO recycle_bin (entity_type, entity_id, display_name, summary, payload_json, deleted_by, deleted_by_role)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      opts.entityType,
+      opts.entityId,
+      opts.displayName.slice(0, 160),
+      opts.summary.slice(0, 400),
+      JSON.stringify(opts.payload),
+      opts.user.full_name || opts.user.username,
+      opts.user.role
+    );
+  };
+
+  const persistPhotoIfInline = (rawPhoto: unknown, folder: 'student_photos' | 'photos'): string | null => {
+    if (typeof rawPhoto !== 'string' || !rawPhoto.trim()) return null;
+    const trimmed = rawPhoto.trim();
+    const uploadPattern =
+      folder === 'student_photos'
+        ? /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/
+        : /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/;
+    if (uploadPattern.test(trimmed)) return trimmed;
+
+    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(trimmed);
+    if (!match) return null;
+    const rawExt = match[1].toLowerCase();
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0 || buffer.length > 3 * 1024 * 1024) return null;
+    const targetDir = path.join(UPLOADS_ROOT, folder);
+    fs.mkdirSync(targetDir, { recursive: true });
+    const prefix = folder === 'student_photos' ? 'stu' : 'photo';
+    const fileName = `${prefix}_${crypto.randomUUID()}.${ext}`;
+    fs.writeFileSync(path.join(targetDir, fileName), buffer);
+    return `/api/uploads/${folder}/${fileName}`;
+  };
 
   // ---------------- AUTHENTICATION & BOOTSTRAP ----------------
 
@@ -438,6 +489,7 @@ export function createApiRouter(): Router {
       include_lunch,
       include_uniform,
       include_admission,
+      lin,
       guardian_name,
       guardian_phone,
       passport_photo,
@@ -448,6 +500,7 @@ export function createApiRouter(): Router {
 
     const cleanName = typeof full_name === 'string' ? full_name.trim() : '';
     const cleanDob = typeof date_of_birth === 'string' ? date_of_birth.trim() : '';
+    const cleanLin = typeof lin === 'string' ? lin.trim().slice(0, 60) : '';
     const cleanGuardian = typeof guardian_name === 'string' ? guardian_name.trim() : '';
     const cleanPhone = typeof guardian_phone === 'string' ? guardian_phone.trim() : '';
     const cleanRef = typeof payment_reference === 'string' ? payment_reference.trim().slice(0, 60) : '';
@@ -524,10 +577,14 @@ export function createApiRouter(): Router {
         if (resolved.startsWith(baseDir + path.sep) && fs.existsSync(resolved)) {
           safePhoto = passport_photo.trim();
         }
+      } else {
+        safePhoto = persistPhotoIfInline(passport_photo, 'student_photos');
       }
     }
 
     const { date: kampalaToday } = getKampalaDateAndTime();
+    const idIssuedYear = Number.parseInt(kampalaToday.slice(0, 4), 10) || new Date().getFullYear();
+    const idValidUntilYear = computeStudentIdValidity(classRow.class_label, idIssuedYear).validUntilYear;
     const activeTermRow = db
       .prepare("SELECT term_name, academic_year FROM school_terms WHERE status = 'Active' ORDER BY id DESC LIMIT 1")
       .get() as { term_name: string; academic_year: string } | undefined;
@@ -540,13 +597,17 @@ export function createApiRouter(): Router {
       const stuRes = db
         .prepare(
           `INSERT INTO students (
-             admission_number, full_name, gender, date_of_birth, class_id,
+             admission_number, lin, id_issued_year, id_valid_until_year,
+             full_name, gender, date_of_birth, class_id,
              section_type, include_lunch, include_uniform, include_admission,
              guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`
         )
         .run(
           admissionNumber,
+          cleanLin,
+          idIssuedYear,
+          idValidUntilYear,
           cleanName,
           gender,
           cleanDob,
@@ -637,6 +698,18 @@ export function createApiRouter(): Router {
             ? `Online admission registered ${cleanName} (${admissionNumber}) into ${classRow.class_label} [${section}] with ${payment_method} payment of UGX ${paid.toLocaleString('en-UG')} (Receipt ${primaryReceiptNumber}).`
             : `Online admission registered ${cleanName} (${admissionNumber}) into ${classRow.class_label} [${section}] with UGX 0 initial deposit (deferred payment).`,
         ip_address: getClientIp(req),
+      });
+
+      recordTransactionNotification(db, {
+        title: 'Online Admission Registered',
+        message:
+          paid > 0
+            ? `${cleanName} (${admissionNumber}) admitted to ${classRow.class_label} with UGX ${paid.toLocaleString('en-UG')} (${payment_method}).`
+            : `${cleanName} (${admissionNumber}) admitted to ${classRow.class_label} (payment deferred).`,
+        category: 'Admissions',
+        entity_type: 'student',
+        target_id: String(newStudentId),
+        actor_name: cleanGuardian,
       });
 
       db.exec('COMMIT');
@@ -737,6 +810,15 @@ export function createApiRouter(): Router {
       ip_address: getClientIp(req),
     });
 
+    recordTransactionNotification(db, {
+      title: 'Website Inquiry Received',
+      message: `${name} (${phone}) sent an inquiry: "${subj}".`,
+      category: 'Public',
+      entity_type: 'contact_inquiry',
+      target_id: String(newId),
+      actor_name: name,
+    });
+
     res.status(201).json({
       ok: true,
       id: newId,
@@ -795,8 +877,8 @@ export function createApiRouter(): Router {
       res.status(400).json({ error: 'Full name is required.' });
       return;
     }
-    if (!['admin', 'bursar', 'teacher'].includes(role)) {
-      res.status(400).json({ error: 'Role must be admin, bursar, or teacher.' });
+    if (!['admin', 'director', 'bursar', 'teacher'].includes(role)) {
+      res.status(400).json({ error: 'Role must be admin, director, bursar, or teacher.' });
       return;
     }
     if (typeof password !== 'string' || password.length < 6) {
@@ -875,7 +957,7 @@ export function createApiRouter(): Router {
     }
 
     const { status, role, assigned_class, permissions, new_password } = req.body ?? {};
-    const nextRole: UserRole = ['admin', 'bursar', 'teacher'].includes(role) ? role : existing.role;
+    const nextRole: UserRole = ['admin', 'director', 'bursar', 'teacher'].includes(role) ? role : existing.role;
     const nextStatus = ['Active', 'Inactive'].includes(status) ? status : existing.status;
     const nextAssignedClass =
       assigned_class === undefined
@@ -942,7 +1024,70 @@ export function createApiRouter(): Router {
       status: 'Active' | 'Inactive';
       created_at: string;
     };
+    recordTransactionNotification(db, {
+      title: 'User Account Updated',
+      message: `${req.authUser!.full_name} updated account ${existing.username} (${nextRole}, ${nextStatus}).`,
+      category: 'Users',
+      entity_type: 'user',
+      target_id: String(id),
+      actor_name: req.authUser!.full_name,
+    });
     res.json({ user: formatUserRow(updated) });
+  });
+
+  router.delete('/users/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) {
+      res.status(400).json({ error: 'Invalid user ID.' });
+      return;
+    }
+    if (id === req.authUser!.id) {
+      res.status(400).json({ error: 'You cannot delete your own active session account.' });
+      return;
+    }
+    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
+      | { id: number; username: string; full_name: string; role: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'user',
+        entityId: id,
+        displayName: `${existing.full_name} (@${existing.username})`,
+        summary: `Portal user (${existing.role}) moved to Recycle Bin`,
+        payload: { user: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'DELETE_USER',
+        module: 'users',
+        target_id: String(id),
+        details: `Deleted portal account "${existing.username}" (${existing.full_name}) -> moved to Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'User Account Deleted',
+        message: `${req.authUser!.full_name} deleted user @${existing.username} (recoverable in Recycle Bin).`,
+        category: 'Users',
+        entity_type: 'user',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete user account.' });
+    }
   });
 
   // ---------------- DASHBOARD ----------------
@@ -1128,9 +1273,9 @@ export function createApiRouter(): Router {
       const params: Array<string | number> = [];
 
       if (search) {
-        conditions.push('(s.full_name LIKE ? OR s.admission_number LIKE ? OR s.guardian_name LIKE ? OR s.guardian_phone LIKE ?)');
+        conditions.push('(s.full_name LIKE ? OR s.admission_number LIKE ? OR COALESCE(s.lin, \'\') LIKE ? OR s.guardian_name LIKE ? OR s.guardian_phone LIKE ?)');
         const term = `%${search}%`;
-        params.push(term, term, term, term);
+        params.push(term, term, term, term, term);
       }
       if (classId && Number.isInteger(classId)) {
         conditions.push('s.class_id = ?');
@@ -1304,6 +1449,9 @@ export function createApiRouter(): Router {
   router.post('/students', requireAuth, requirePermission('students'), (req: AuthenticatedRequest, res) => {
     const {
       admission_number,
+      lin,
+      id_issued_year,
+      id_valid_until_year,
       full_name,
       gender,
       date_of_birth,
@@ -1332,9 +1480,9 @@ export function createApiRouter(): Router {
     }
 
     const classRow = db
-      .prepare('SELECT id, termly_tuition_fee, boarding_tuition_fee FROM classes WHERE id = ?')
+      .prepare('SELECT id, class_name, stream, termly_tuition_fee, boarding_tuition_fee FROM classes WHERE id = ?')
       .get(Number(class_id)) as
-      | { id: number; termly_tuition_fee: number; boarding_tuition_fee: number }
+      | { id: number; class_name: string; stream: string; termly_tuition_fee: number; boarding_tuition_fee: number }
       | undefined;
     if (!classRow) {
       res.status(400).json({ error: 'Selected class does not exist.' });
@@ -1359,28 +1507,43 @@ export function createApiRouter(): Router {
         : 0;
     const parsedFeeNotes = isFinanceAuthorized && typeof fee_notes === 'string' ? fee_notes.trim().slice(0, 300) : '';
 
+    const isOfflineSync = req.headers['x-offline-sync'] === '1';
     const rawAdm = typeof admission_number === 'string' ? admission_number.trim() : '';
-    const finalAdmissionNumber =
-      !rawAdm || rawAdm.toUpperCase() === 'AUTO' ? generateNextAdmissionNumber(db) : rawAdm;
+    let finalAdmissionNumber =
+      !rawAdm || rawAdm.toUpperCase() === 'AUTO' || rawAdm.startsWith('HIPS-OFF-')
+        ? generateNextAdmissionNumber(db)
+        : rawAdm;
+    if (isOfflineSync && db.prepare('SELECT 1 FROM students WHERE admission_number = ?').get(finalAdmissionNumber)) {
+      finalAdmissionNumber = generateNextAdmissionNumber(db);
+    }
 
-    const safePhoto =
-      typeof passport_photo === 'string' &&
-      /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
-        ? passport_photo
-        : null;
+    const cleanAdmDate = String(admission_date || getKampalaDateAndTime().date);
+    const parsedIssuedYear = Number.isInteger(Number(id_issued_year)) && Number(id_issued_year) >= 2000
+      ? Number(id_issued_year)
+      : Number.parseInt(cleanAdmDate.slice(0, 4), 10) || new Date().getFullYear();
+    const computedValidUntil =
+      Number.isInteger(Number(id_valid_until_year)) && Number(id_valid_until_year) >= parsedIssuedYear
+        ? Number(id_valid_until_year)
+        : computeStudentIdValidity(`${classRow.class_name} ${classRow.stream}`, parsedIssuedYear).validUntilYear;
+    const cleanLin = typeof lin === 'string' ? lin.trim().slice(0, 60) : '';
+    const safePhoto = persistPhotoIfInline(passport_photo, 'student_photos');
 
     try {
       const result = db
         .prepare(
           `INSERT INTO students (
-             admission_number, full_name, gender, date_of_birth, class_id,
+             admission_number, lin, id_issued_year, id_valid_until_year,
+             full_name, gender, date_of_birth, class_id,
              section_type, include_lunch, include_uniform, include_admission,
              custom_fee, arrears_balance, fee_notes,
              guardian_name, guardian_phone, admission_date, passport_photo, fee_balance, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
         )
         .run(
           finalAdmissionNumber,
+          cleanLin,
+          parsedIssuedYear,
+          computedValidUntil,
           String(full_name).trim(),
           gender,
           String(date_of_birth || '2014-01-01'),
@@ -1394,7 +1557,7 @@ export function createApiRouter(): Router {
           parsedFeeNotes,
           String(guardian_name).trim(),
           String(guardian_phone).trim(),
-          String(admission_date || new Date().toISOString().slice(0, 10)),
+          cleanAdmDate,
           safePhoto,
           status === 'Inactive' ? 'Inactive' : 'Active'
         );
@@ -1411,6 +1574,15 @@ export function createApiRouter(): Router {
         target_id: String(newId),
         details: `Registered student ${String(full_name).trim()} (${finalAdmissionNumber}, ${section} Section).`,
         ip_address: getClientIp(req),
+      });
+
+      recordTransactionNotification(db, {
+        title: 'New Student Registered',
+        message: `${req.authUser!.full_name} registered ${String(full_name).trim()} (${finalAdmissionNumber}) in ${classRow.class_name} ${classRow.stream}.`,
+        category: 'Students',
+        entity_type: 'student',
+        target_id: String(newId),
+        actor_name: req.authUser!.full_name,
       });
 
       const created = db
@@ -1452,6 +1624,9 @@ export function createApiRouter(): Router {
       | {
           id: number;
           admission_number: string;
+          lin?: string;
+          id_issued_year?: number;
+          id_valid_until_year?: number;
           full_name: string;
           gender: 'Male' | 'Female';
           date_of_birth: string;
@@ -1477,6 +1652,9 @@ export function createApiRouter(): Router {
 
     const {
       admission_number,
+      lin,
+      id_issued_year,
+      id_valid_until_year,
       full_name,
       gender,
       date_of_birth,
@@ -1498,6 +1676,7 @@ export function createApiRouter(): Router {
 
     const nextAdm =
       admission_number !== undefined ? String(admission_number).trim() : existing.admission_number;
+    const nextLin = lin !== undefined ? String(lin || '').trim().slice(0, 60) : String(existing.lin || '');
     const nextName = full_name !== undefined ? String(full_name).trim() : existing.full_name;
     const nextClassId = class_id !== undefined ? Number(class_id) : existing.class_id;
     const nextGuardian = guardian_name !== undefined ? String(guardian_name).trim() : existing.guardian_name;
@@ -1511,6 +1690,20 @@ export function createApiRouter(): Router {
       res.status(400).json({ error: 'All required student fields must be provided.' });
       return;
     }
+
+    const nextClassRow = db.prepare('SELECT class_name, stream FROM classes WHERE id = ?').get(nextClassId) as
+      | { class_name: string; stream: string }
+      | undefined;
+    const nextIssuedYear =
+      id_issued_year !== undefined && Number.isInteger(Number(id_issued_year)) && Number(id_issued_year) >= 2000
+        ? Number(id_issued_year)
+        : existing.id_issued_year || Number.parseInt(nextAdmDate.slice(0, 4), 10) || new Date().getFullYear();
+    const nextValidUntilYear =
+      id_valid_until_year !== undefined && Number.isInteger(Number(id_valid_until_year)) && Number(id_valid_until_year) >= nextIssuedYear
+        ? Number(id_valid_until_year)
+        : nextClassRow
+          ? computeStudentIdValidity(`${nextClassRow.class_name} ${nextClassRow.stream}`, nextIssuedYear).validUntilYear
+          : existing.id_valid_until_year || nextIssuedYear;
 
     const isFinanceAuthorized =
       hasPermission(req.authUser, 'finance') || hasPermission(req.authUser, 'dashboard_finance');
@@ -1539,15 +1732,12 @@ export function createApiRouter(): Router {
       include_admission !== undefined ? (include_admission ? 1 : 0) : existing.include_admission ? 1 : 0;
 
     // Preserve existing photo when passport_photo is omitted from request body
-    const photoPattern = /^\/api\/uploads\/student_photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/;
     const safePhoto =
       passport_photo === undefined
         ? existing.passport_photo
         : passport_photo === null || passport_photo === ''
           ? null
-          : typeof passport_photo === 'string' && photoPattern.test(passport_photo)
-            ? passport_photo
-            : existing.passport_photo;
+          : persistPhotoIfInline(passport_photo, 'student_photos') ?? existing.passport_photo;
 
     const nextCustomFee =
       !isFinanceAuthorized || custom_fee === undefined
@@ -1577,13 +1767,17 @@ export function createApiRouter(): Router {
 
       db.prepare(
         `UPDATE students
-         SET admission_number = ?, full_name = ?, gender = ?, date_of_birth = ?, class_id = ?,
+         SET admission_number = ?, lin = ?, id_issued_year = ?, id_valid_until_year = ?,
+             full_name = ?, gender = ?, date_of_birth = ?, class_id = ?,
              section_type = ?, include_lunch = ?, include_uniform = ?, include_admission = ?,
              custom_fee = ?, arrears_balance = ?, fee_notes = ?,
              guardian_name = ?, guardian_phone = ?, admission_date = ?, passport_photo = ?, status = ?
          WHERE id = ?`
       ).run(
         nextAdm,
+        nextLin,
+        nextIssuedYear,
+        nextValidUntilYear,
         nextName,
         nextGender,
         nextDob,
@@ -1615,6 +1809,16 @@ export function createApiRouter(): Router {
         details: `Updated student profile for ${nextName} (${nextAdm}, ${nextSection} Section).`,
         ip_address: getClientIp(req),
       });
+
+      recordTransactionNotification(db, {
+        title: 'Student Record Updated',
+        message: `${req.authUser!.full_name} updated ${nextName} (${nextAdm}).`,
+        category: 'Students',
+        entity_type: 'student',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+
       db.exec('COMMIT');
 
       const updated = db
@@ -1650,28 +1854,68 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/students/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.delete('/students/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id, full_name, admission_number FROM students WHERE id = ?').get(id) as
-      | { id: number; full_name: string; admission_number: string }
+    const existing = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as
+      | { id: number; full_name: string; admission_number: string; class_id: number }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Student not found.' });
       return;
     }
 
-    db.prepare('DELETE FROM students WHERE id = ?').run(id);
-    recordActivityLog(db, {
-      user_id: req.authUser!.id || null,
-      username: req.authUser!.username,
-      user_role: req.authUser!.role,
-      action: 'DELETE_STUDENT',
-      module: 'students',
-      target_id: String(id),
-      details: `Removed student ${existing.full_name} (${existing.admission_number}).`,
-      ip_address: getClientIp(req),
-    });
-    res.json({ ok: true });
+    const payments = db.prepare('SELECT * FROM finance_payments WHERE student_id = ?').all(id);
+    const marks = db.prepare('SELECT * FROM academic_marks WHERE student_id = ?').all(id);
+    const reportCards = db.prepare('SELECT * FROM report_cards WHERE student_id = ?').all(id) as Array<{ id: number }>;
+    const reportCardSubjects = reportCards.map((rc) => ({
+      report_card_id: rc.id,
+      subjects: db.prepare('SELECT * FROM report_card_subjects WHERE report_card_id = ?').all(rc.id),
+    }));
+    const attendance = db.prepare('SELECT * FROM student_attendance WHERE student_id = ?').all(id);
+
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'student',
+        entityId: id,
+        displayName: `${existing.full_name} (${existing.admission_number})`,
+        summary: `Student deleted with ${payments.length} payment(s) and ${marks.length} exam record(s).`,
+        payload: {
+          student: existing,
+          payments,
+          marks,
+          reportCards,
+          reportCardSubjects,
+          attendance,
+        },
+        user: req.authUser!,
+      });
+
+      db.prepare('DELETE FROM students WHERE id = ?').run(id);
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'DELETE_STUDENT',
+        module: 'students',
+        target_id: String(id),
+        details: `Removed student ${existing.full_name} (${existing.admission_number}) -> moved to Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Student Deleted',
+        message: `${req.authUser!.full_name} deleted ${existing.full_name} (${existing.admission_number}) to Recycle Bin.`,
+        category: 'Students',
+        entity_type: 'student',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete student record.' });
+    }
   });
 
   // ---------------- CLASSES ----------------
@@ -1700,12 +1944,13 @@ export function createApiRouter(): Router {
     res.json({ classes });
   });
 
-  router.post('/classes', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/classes', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const { class_name, stream, class_teacher_id, termly_tuition_fee, boarding_tuition_fee } = req.body ?? {};
     const cleanName = typeof class_name === 'string' ? class_name.trim() : '';
     const cleanStream = typeof stream === 'string' ? stream.trim() : '';
     const fee = Math.max(0, Math.round(Number(termly_tuition_fee) || 0));
     const boardingFee = Math.max(0, Math.round(Number(boarding_tuition_fee ?? 400000)));
+    const isOfflineSync = req.headers['x-offline-sync'] === '1';
 
     if (!cleanName) {
       res.status(400).json({ error: 'Class name is required.' });
@@ -1731,6 +1976,14 @@ export function createApiRouter(): Router {
         details: `Created class ${cleanName} ${cleanStream} (Day: UGX ${fee.toLocaleString('en-UG')}, Boarding: UGX ${boardingFee.toLocaleString('en-UG')}).`,
         ip_address: getClientIp(req),
       });
+      recordTransactionNotification(db, {
+        title: 'Class Created',
+        message: `${req.authUser!.full_name} created class ${cleanName} ${cleanStream}`.trim() + '.',
+        category: 'Classes',
+        entity_type: 'class',
+        target_id: String(newId),
+        actor_name: req.authUser!.full_name,
+      });
 
       const created = db
         .prepare(
@@ -1741,6 +1994,21 @@ export function createApiRouter(): Router {
         .get(newId);
       res.status(201).json({ schoolClass: created });
     } catch {
+      if (isOfflineSync) {
+        const existingCls = db
+          .prepare(
+            `SELECT c.id, c.class_name, c.stream, TRIM(c.class_name || ' ' || c.stream) AS full_label,
+                    c.class_teacher_id, st.full_name AS class_teacher_name, c.termly_tuition_fee, c.boarding_tuition_fee,
+                    COUNT(CASE WHEN s.status = 'Active' THEN 1 END) AS student_count
+             FROM classes c LEFT JOIN staff st ON st.id = c.class_teacher_id LEFT JOIN students s ON s.class_id = c.id
+             WHERE c.class_name = ? AND c.stream = ? GROUP BY c.id`
+          )
+          .get(cleanName, cleanStream);
+        if (existingCls) {
+          res.status(200).json({ schoolClass: existingCls });
+          return;
+        }
+      }
       res.status(409).json({ error: `Class "${cleanName} ${cleanStream}" already exists.` });
     }
   });
@@ -1771,8 +2039,7 @@ export function createApiRouter(): Router {
       ? Math.max(0, Math.round(Number(boarding_tuition_fee ?? existing.boarding_tuition_fee ?? 400000)))
       : existing.boarding_tuition_fee;
 
-    // Users with 'classes' (or admin) can update class metadata; users with 'finance' can update tuition fee
-    const canEditMeta = req.authUser!.role === 'admin' || hasPermission(req.authUser, 'classes');
+    const canEditMeta = isRecycleBinAuthorized(req.authUser) || hasPermission(req.authUser, 'classes');
     const nextName = canEditMeta && class_name ? String(class_name).trim() : existing.class_name;
     const nextStream = canEditMeta && stream !== undefined ? String(stream).trim() : existing.stream;
     const nextTeacher =
@@ -1798,6 +2065,14 @@ export function createApiRouter(): Router {
         details: `Updated class ${nextName} ${nextStream} (Day: UGX ${fee.toLocaleString('en-UG')}, Boarding: UGX ${boardingFee.toLocaleString('en-UG')}).`,
         ip_address: getClientIp(req),
       });
+      recordTransactionNotification(db, {
+        title: 'Class Updated',
+        message: `${req.authUser!.full_name} updated class ${nextName} ${nextStream}`.trim() + '.',
+        category: 'Classes',
+        entity_type: 'class',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
       db.exec('COMMIT');
 
       const updated = db
@@ -1819,34 +2094,78 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/classes/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.delete('/classes/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id, class_name, stream FROM classes WHERE id = ?').get(id) as
-      | { id: number; class_name: string; stream: string }
+    const existing = db.prepare('SELECT * FROM classes WHERE id = ?').get(id) as
+      | { id: number; class_name: string; stream: string; class_teacher_id: number | null; termly_tuition_fee: number; boarding_tuition_fee: number }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Class not found.' });
       return;
     }
 
-    const enrolled = (db.prepare('SELECT COUNT(*) AS count FROM students WHERE class_id = ?').get(id) as { count: number }).count;
-    if (enrolled > 0) {
-      res.status(409).json({ error: `Cannot delete ${existing.class_name} ${existing.stream} while ${enrolled} student(s) are enrolled.` });
-      return;
-    }
+    const enrolledRows = db.prepare('SELECT id FROM students WHERE class_id = ?').all(id) as Array<{ id: number }>;
+    const studentIds = enrolledRows.map((r) => r.id);
 
-    db.prepare('DELETE FROM classes WHERE id = ?').run(id);
-    recordActivityLog(db, {
-      user_id: req.authUser!.id || null,
-      username: req.authUser!.username,
-      user_role: req.authUser!.role,
-      action: 'DELETE_CLASS',
-      module: 'classes',
-      target_id: String(id),
-      details: `Deleted class ${existing.class_name} ${existing.stream}.`,
-      ip_address: getClientIp(req),
-    });
-    res.json({ ok: true });
+    db.exec('BEGIN');
+    try {
+      if (studentIds.length > 0) {
+        if (existing.class_name === 'Unassigned' && existing.stream === 'Archive') {
+          db.exec('ROLLBACK');
+          res.status(409).json({ error: 'Cannot delete the Unassigned Archive holding class while learners remain inside it.' });
+          return;
+        }
+        let archiveCls = db
+          .prepare("SELECT id FROM classes WHERE class_name = 'Unassigned' AND stream = 'Archive'")
+          .get() as { id: number } | undefined;
+        if (!archiveCls) {
+          const ins = db
+            .prepare("INSERT INTO classes (class_name, stream, termly_tuition_fee, boarding_tuition_fee) VALUES ('Unassigned', 'Archive', 0, 0)")
+            .run();
+          archiveCls = { id: Number(ins.lastInsertRowid) };
+        }
+        db.prepare('UPDATE students SET class_id = ? WHERE class_id = ?').run(archiveCls.id, id);
+      }
+
+      archiveToRecycleBin({
+        entityType: 'class',
+        entityId: id,
+        displayName: `${existing.class_name} ${existing.stream}`.trim(),
+        summary: studentIds.length > 0
+          ? `Deleted class (${studentIds.length} student(s) moved to Unassigned Archive and re-linkable on restore).`
+          : `Deleted class ${existing.class_name} ${existing.stream}.`,
+        payload: {
+          schoolClass: existing,
+          studentIds,
+        },
+        user: req.authUser!,
+      });
+
+      db.prepare('DELETE FROM classes WHERE id = ?').run(id);
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'DELETE_CLASS',
+        module: 'classes',
+        target_id: String(id),
+        details: `Deleted class ${existing.class_name} ${existing.stream} -> moved to Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Class Deleted',
+        message: `${req.authUser!.full_name} deleted class ${existing.class_name} ${existing.stream}`.trim() + ' (recoverable in Recycle Bin).',
+        category: 'Classes',
+        entity_type: 'class',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true, moved_students: studentIds.length });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete class.' });
+    }
   });
 
   // ---------------- STAFF ----------------
@@ -1864,9 +2183,9 @@ export function createApiRouter(): Router {
       const params: string[] = [];
 
       if (search) {
-        conditions.push('(full_name LIKE ? OR staff_id LIKE ? OR assigned_class_subjects LIKE ? OR qualification LIKE ? OR email LIKE ?)');
+        conditions.push('(full_name LIKE ? OR staff_id LIKE ? OR COALESCE(nin, \'\') LIKE ? OR assigned_class_subjects LIKE ? OR qualification LIKE ? OR email LIKE ?)');
         const term = `%${search}%`;
-        params.push(term, term, term, term, term);
+        params.push(term, term, term, term, term, term);
       }
       if (roleFilter) {
         conditions.push('role = ?');
@@ -1889,24 +2208,11 @@ export function createApiRouter(): Router {
     }
   );
 
-  router.get('/staff/next-id', requireAuth, requireRole(['admin']), (_req, res) => {
-    const rows = db.prepare("SELECT staff_id FROM staff WHERE staff_id LIKE 'STF-%'").all() as Array<{ staff_id: string }>;
-    let maxNum = 0;
-    for (const r of rows) {
-      const parsed = Number.parseInt(r.staff_id.slice(4), 10);
-      if (Number.isFinite(parsed) && parsed > maxNum) maxNum = parsed;
-    }
-    let nextNum = maxNum + 1;
-    let candidate = `STF-${String(nextNum).padStart(3, '0')}`;
-    const check = db.prepare('SELECT 1 FROM staff WHERE staff_id = ?');
-    while (check.get(candidate)) {
-      nextNum += 1;
-      candidate = `STF-${String(nextNum).padStart(3, '0')}`;
-    }
-    res.json({ staff_id: candidate });
+  router.get('/staff/next-id', requireAuth, requireAdminOrDirector, (_req, res) => {
+    res.json({ staff_id: generateNextStaffId(db) });
   });
 
-  router.post('/staff/upload', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/staff/upload', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const { kind, dataBase64 } = req.body ?? {};
     if (kind !== 'photo' && kind !== 'pdf') {
       res.status(400).json({ error: 'Upload kind must be photo or pdf.' });
@@ -1998,10 +2304,11 @@ export function createApiRouter(): Router {
     res.sendFile(resolvedPath);
   });
 
-  router.post('/staff', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/staff', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const {
       staff_id,
       full_name,
+      nin,
       role,
       assigned_class_subjects,
       qualification,
@@ -2012,9 +2319,19 @@ export function createApiRouter(): Router {
       monthly_salary,
       status,
     } = req.body ?? {};
-    const cleanStaffId = typeof staff_id === 'string' ? staff_id.trim() : '';
+    const isOfflineSync = req.headers['x-offline-sync'] === '1';
+    const rawStaffId = typeof staff_id === 'string' ? staff_id.trim() : '';
+    let cleanStaffId =
+      !rawStaffId || rawStaffId.toUpperCase() === 'AUTO' || rawStaffId.startsWith('STF-OFF-')
+        ? generateNextStaffId(db)
+        : rawStaffId;
+    if (isOfflineSync && db.prepare('SELECT 1 FROM staff WHERE staff_id = ?').get(cleanStaffId)) {
+      cleanStaffId = generateNextStaffId(db);
+    }
+
     const cleanFullName = typeof full_name === 'string' ? full_name.trim() : '';
     const cleanPhone = typeof phone_number === 'string' ? phone_number.trim() : '';
+    const cleanNin = typeof nin === 'string' ? nin.trim().toUpperCase().slice(0, 40) : '';
     if (!cleanStaffId || !cleanFullName || !role || !cleanPhone) {
       res.status(400).json({ error: 'Staff Code, full name, role, and phone number are required.' });
       return;
@@ -2024,10 +2341,7 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const safePhoto =
-      typeof passport_photo === 'string' && /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(passport_photo)
-        ? passport_photo
-        : null;
+    const safePhoto = persistPhotoIfInline(passport_photo, 'photos');
     const safePdf =
       typeof qualification_pdf === 'string' && /^\/api\/uploads\/qualifications\/[a-zA-Z0-9_-]+\.pdf$/.test(qualification_pdf)
         ? qualification_pdf
@@ -2037,12 +2351,13 @@ export function createApiRouter(): Router {
       const salary = Math.max(0, Math.round(Number(monthly_salary) || 0));
       const result = db
         .prepare(
-          `INSERT INTO staff (staff_id, full_name, role, assigned_class_subjects, qualification, qualification_pdf, passport_photo, phone_number, email, monthly_salary, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO staff (staff_id, full_name, nin, role, assigned_class_subjects, qualification, qualification_pdf, passport_photo, phone_number, email, monthly_salary, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           cleanStaffId,
           cleanFullName,
+          cleanNin,
           role,
           String(assigned_class_subjects || '').trim(),
           String(qualification || '').trim(),
@@ -2065,6 +2380,14 @@ export function createApiRouter(): Router {
         details: `Added staff member ${cleanFullName} (${cleanStaffId}, ${role}).`,
         ip_address: getClientIp(req),
       });
+      recordTransactionNotification(db, {
+        title: 'New Staff Registered',
+        message: `${req.authUser!.full_name} registered ${cleanFullName} (${cleanStaffId}, ${role}).`,
+        category: 'Staff',
+        entity_type: 'staff',
+        target_id: String(newId),
+        actor_name: req.authUser!.full_name,
+      });
 
       const created = db.prepare('SELECT * FROM staff WHERE id = ?').get(newId);
       res.status(201).json({ staffMember: created });
@@ -2073,13 +2396,14 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.put('/staff/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.put('/staff/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM staff WHERE id = ?').get(id) as
       | {
           id: number;
           staff_id: string;
           full_name: string;
+          nin?: string;
           role: string;
           assigned_class_subjects: string;
           qualification: string;
@@ -2099,6 +2423,7 @@ export function createApiRouter(): Router {
     const {
       staff_id,
       full_name,
+      nin,
       role,
       assigned_class_subjects,
       qualification,
@@ -2112,6 +2437,7 @@ export function createApiRouter(): Router {
 
     const nextStaffId = staff_id !== undefined ? String(staff_id).trim() : existing.staff_id;
     const nextFullName = full_name !== undefined ? String(full_name).trim() : existing.full_name;
+    const nextNin = nin !== undefined ? String(nin || '').trim().toUpperCase().slice(0, 40) : String(existing.nin || '');
     const nextRole = role !== undefined ? String(role) : existing.role;
     const nextPhone = phone_number !== undefined ? String(phone_number).trim() : existing.phone_number;
 
@@ -2120,7 +2446,6 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const photoPattern = /^\/api\/uploads\/photos\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/;
     const pdfPattern = /^\/api\/uploads\/qualifications\/[a-zA-Z0-9_-]+\.pdf$/;
 
     const safePhoto =
@@ -2128,9 +2453,7 @@ export function createApiRouter(): Router {
         ? existing.passport_photo
         : passport_photo === null || passport_photo === ''
           ? null
-          : typeof passport_photo === 'string' && photoPattern.test(passport_photo)
-            ? passport_photo
-            : existing.passport_photo;
+          : persistPhotoIfInline(passport_photo, 'photos') ?? existing.passport_photo;
 
     const safePdf =
       qualification_pdf === undefined
@@ -2154,11 +2477,12 @@ export function createApiRouter(): Router {
 
       db.prepare(
         `UPDATE staff
-         SET staff_id = ?, full_name = ?, role = ?, assigned_class_subjects = ?, qualification = ?, qualification_pdf = ?, passport_photo = ?, phone_number = ?, email = ?, monthly_salary = ?, status = ?
+         SET staff_id = ?, full_name = ?, nin = ?, role = ?, assigned_class_subjects = ?, qualification = ?, qualification_pdf = ?, passport_photo = ?, phone_number = ?, email = ?, monthly_salary = ?, status = ?
          WHERE id = ?`
       ).run(
         nextStaffId,
         nextFullName,
+        nextNin,
         nextRole,
         nextAssigned,
         nextQual,
@@ -2181,6 +2505,14 @@ export function createApiRouter(): Router {
         details: `Updated staff profile for ${nextFullName} (${nextStaffId}).`,
         ip_address: getClientIp(req),
       });
+      recordTransactionNotification(db, {
+        title: 'Staff Profile Updated',
+        message: `${req.authUser!.full_name} updated ${nextFullName} (${nextStaffId}).`,
+        category: 'Staff',
+        entity_type: 'staff',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
 
       const updated = db.prepare('SELECT * FROM staff WHERE id = ?').get(id);
       res.json({ staffMember: updated });
@@ -2189,28 +2521,63 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/staff/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.delete('/staff/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id, full_name, staff_id FROM staff WHERE id = ?').get(id) as
-      | { id: number; full_name: string; staff_id: string }
+    const existing = db.prepare('SELECT * FROM staff WHERE id = ?').get(id) as
+      | { id: number; full_name: string; staff_id: string; role: string }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Staff member not found.' });
       return;
     }
 
-    db.prepare('DELETE FROM staff WHERE id = ?').run(id);
-    recordActivityLog(db, {
-      user_id: req.authUser!.id || null,
-      username: req.authUser!.username,
-      user_role: req.authUser!.role,
-      action: 'DELETE_STAFF',
-      module: 'staff',
-      target_id: String(id),
-      details: `Removed staff record ${existing.full_name} (${existing.staff_id}).`,
-      ip_address: getClientIp(req),
-    });
-    res.json({ ok: true });
+    const classIds = (db.prepare('SELECT id FROM classes WHERE class_teacher_id = ?').all(id) as Array<{ id: number }>).map(
+      (c) => c.id
+    );
+    const staffPayments = db.prepare('SELECT * FROM staff_payments WHERE staff_id = ?').all(id);
+    const subjectAssignments = db.prepare('SELECT * FROM subject_assignments WHERE staff_id = ?').all(id);
+
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'staff',
+        entityId: id,
+        displayName: `${existing.full_name} (${existing.staff_id})`,
+        summary: `${existing.role} record with ${staffPayments.length} salary voucher(s).`,
+        payload: {
+          staff: existing,
+          classIds,
+          staffPayments,
+          subjectAssignments,
+        },
+        user: req.authUser!,
+      });
+
+      db.prepare('DELETE FROM staff WHERE id = ?').run(id);
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'DELETE_STAFF',
+        module: 'staff',
+        target_id: String(id),
+        details: `Removed staff record ${existing.full_name} (${existing.staff_id}) -> moved to Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Staff Member Deleted',
+        message: `${req.authUser!.full_name} deleted ${existing.full_name} (${existing.staff_id}) to Recycle Bin.`,
+        category: 'Staff',
+        entity_type: 'staff',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete staff member.' });
+    }
   });
 
   // ---------------- FINANCE PAYMENTS (PERMISSION-GATED) ----------------
@@ -2347,6 +2714,7 @@ export function createApiRouter(): Router {
     const amount = Math.round(Number(amount_paid) || 0);
     const category = normalizePaymentCategory(payment_category);
     const accountName = getAccountNameForCategory(category);
+    const isOfflineSync = req.headers['x-offline-sync'] === '1';
 
     if (!receipt_number || !Number.isInteger(sid) || amount <= 0 || !term_year) {
       res.status(400).json({ error: 'Receipt number, valid student, term, and positive UGX amount are required.' });
@@ -2365,6 +2733,15 @@ export function createApiRouter(): Router {
       return;
     }
 
+    let finalReceipt = String(receipt_number).trim();
+    if (
+      finalReceipt.toUpperCase() === 'AUTO' ||
+      finalReceipt.startsWith('HIPS-OFF-') ||
+      (isOfflineSync && db.prepare('SELECT 1 FROM finance_payments WHERE receipt_number = ?').get(finalReceipt))
+    ) {
+      finalReceipt = generateNextReceiptNumber(db);
+    }
+
     db.exec('BEGIN');
     try {
       const result = db
@@ -2373,13 +2750,13 @@ export function createApiRouter(): Router {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          String(receipt_number).trim(),
+          finalReceipt,
           sid,
           String(term_year).trim(),
           category,
           amount,
           payment_method,
-          String(payment_date || new Date().toISOString().slice(0, 10)),
+          String(payment_date || getKampalaDateAndTime().date),
           req.authUser!.full_name,
           String(notes || '').trim()
         );
@@ -2393,9 +2770,17 @@ export function createApiRouter(): Router {
         user_role: req.authUser!.role,
         action: 'RECORD_PAYMENT',
         module: 'finance',
-        target_id: String(receipt_number).trim(),
+        target_id: finalReceipt,
         details: `Recorded UGX ${amount.toLocaleString('en-UG')} to ${accountName} (${payment_method}) for ${student.full_name} [${student.admission_number}]. Remaining balance: UGX ${newBalance.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: `Fee Payment (${category})`,
+        message: `${req.authUser!.full_name} recorded UGX ${amount.toLocaleString('en-UG')} (${finalReceipt}) for ${student.full_name}.`,
+        category: 'Finance',
+        entity_type: 'payment',
+        target_id: String(newId),
+        actor_name: req.authUser!.full_name,
       });
 
       db.exec('COMMIT');
@@ -2417,7 +2802,7 @@ export function createApiRouter(): Router {
       });
     } catch {
       db.exec('ROLLBACK');
-      res.status(409).json({ error: `Receipt number "${receipt_number}" already exists.` });
+      res.status(409).json({ error: `Receipt number "${finalReceipt}" already exists.` });
     }
   });
 
@@ -2462,7 +2847,7 @@ export function createApiRouter(): Router {
         category,
         amount,
         payment_method,
-        String(payment_date || new Date().toISOString().slice(0, 10)),
+        String(payment_date || getKampalaDateAndTime().date),
         String(notes || '').trim(),
         id
       );
@@ -2481,6 +2866,14 @@ export function createApiRouter(): Router {
         target_id: String(receipt_number).trim(),
         details: `Updated receipt ${String(receipt_number).trim()} (${getAccountNameForCategory(category)}) to UGX ${amount.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Payment Receipt Updated',
+        message: `${req.authUser!.full_name} updated receipt ${String(receipt_number).trim()} to UGX ${amount.toLocaleString('en-UG')}.`,
+        category: 'Finance',
+        entity_type: 'payment',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
       });
 
       db.exec('COMMIT');
@@ -2508,16 +2901,28 @@ export function createApiRouter(): Router {
 
   router.delete('/finance/:id', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id, student_id, receipt_number, amount_paid FROM finance_payments WHERE id = ?').get(id) as
-      | { id: number; student_id: number; receipt_number: string; amount_paid: number }
+    const existing = db.prepare('SELECT * FROM finance_payments WHERE id = ?').get(id) as
+      | { id: number; student_id: number; receipt_number: string; amount_paid: number; payment_category?: string }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Payment receipt not found.' });
       return;
     }
 
+    const stu = db.prepare('SELECT full_name FROM students WHERE id = ?').get(existing.student_id) as
+      | { full_name: string }
+      | undefined;
+
     db.exec('BEGIN');
     try {
+      archiveToRecycleBin({
+        entityType: 'payment',
+        entityId: id,
+        displayName: `${existing.receipt_number} — ${stu?.full_name || 'Student'}`,
+        summary: `UGX ${Number(existing.amount_paid).toLocaleString('en-UG')} (${existing.payment_category || 'Tuition Fees'})`,
+        payload: { payment: existing },
+        user: req.authUser!,
+      });
       db.prepare('DELETE FROM finance_payments WHERE id = ?').run(id);
       recalculateStudentBalance(db, existing.student_id);
       recordActivityLog(db, {
@@ -2527,8 +2932,16 @@ export function createApiRouter(): Router {
         action: 'DELETE_PAYMENT',
         module: 'finance',
         target_id: existing.receipt_number,
-        details: `Voided receipt ${existing.receipt_number} (UGX ${existing.amount_paid.toLocaleString('en-UG')}).`,
+        details: `Voided receipt ${existing.receipt_number} (UGX ${existing.amount_paid.toLocaleString('en-UG')}) -> moved to Recycle Bin.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Payment Receipt Voided',
+        message: `${req.authUser!.full_name} voided receipt ${existing.receipt_number} (UGX ${existing.amount_paid.toLocaleString('en-UG')}) to Recycle Bin.`,
+        category: 'Finance',
+        entity_type: 'payment',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
       });
       db.exec('COMMIT');
       res.json({ ok: true });
@@ -2566,10 +2979,20 @@ export function createApiRouter(): Router {
     const { expense_code, title, category, amount, expense_date, approved_by, notes } = req.body ?? {};
     const validCategories = ['Salaries', 'Utilities', 'Food & Kitchen', 'Stationery', 'Maintenance', 'Other'];
     const amt = Math.round(Number(amount) || 0);
+    const isOfflineSync = req.headers['x-offline-sync'] === '1';
 
     if (!expense_code || !title || !validCategories.includes(category) || amt <= 0) {
       res.status(400).json({ error: 'Expense ID, title, valid category, and positive UGX amount are required.' });
       return;
+    }
+
+    let finalExpenseCode = String(expense_code).trim();
+    if (
+      finalExpenseCode.toUpperCase() === 'AUTO' ||
+      finalExpenseCode.startsWith('EXP-OFF-') ||
+      (isOfflineSync && db.prepare('SELECT 1 FROM expenses WHERE expense_code = ?').get(finalExpenseCode))
+    ) {
+      finalExpenseCode = generateNextExpenseCode(db);
     }
 
     try {
@@ -2579,11 +3002,11 @@ export function createApiRouter(): Router {
            VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          String(expense_code).trim(),
+          finalExpenseCode,
           String(title).trim(),
           category,
           amt,
-          String(expense_date || new Date().toISOString().slice(0, 10)),
+          String(expense_date || getKampalaDateAndTime().date),
           String(approved_by || req.authUser!.full_name).trim(),
           String(notes || '').trim()
         );
@@ -2595,15 +3018,23 @@ export function createApiRouter(): Router {
         user_role: req.authUser!.role,
         action: 'CREATE_EXPENSE',
         module: 'expenses',
-        target_id: String(expense_code).trim(),
+        target_id: finalExpenseCode,
         details: `Logged expense "${String(title).trim()}" (${category}) for UGX ${amt.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'School Expense Logged',
+        message: `${req.authUser!.full_name} logged "${String(title).trim()}" (${category}) for UGX ${amt.toLocaleString('en-UG')}.`,
+        category: 'Expenses',
+        entity_type: 'expense',
+        target_id: String(newId),
+        actor_name: req.authUser!.full_name,
       });
 
       const created = db.prepare('SELECT * FROM expenses WHERE id = ?').get(newId);
       res.status(201).json({ expense: created });
     } catch {
-      res.status(409).json({ error: `Expense code "${expense_code}" already exists.` });
+      res.status(409).json({ error: `Expense code "${finalExpenseCode}" already exists.` });
     }
   });
 
@@ -2633,7 +3064,7 @@ export function createApiRouter(): Router {
         String(title).trim(),
         category,
         amt,
-        String(expense_date || new Date().toISOString().slice(0, 10)),
+        String(expense_date || getKampalaDateAndTime().date),
         String(approved_by || req.authUser!.full_name).trim(),
         String(notes || '').trim(),
         id
@@ -2649,6 +3080,14 @@ export function createApiRouter(): Router {
         details: `Updated expense "${String(title).trim()}" to UGX ${amt.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
       });
+      recordTransactionNotification(db, {
+        title: 'Expense Updated',
+        message: `${req.authUser!.full_name} updated expense "${String(title).trim()}" to UGX ${amt.toLocaleString('en-UG')}.`,
+        category: 'Expenses',
+        entity_type: 'expense',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
 
       const updated = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id);
       res.json({ expense: updated });
@@ -2659,26 +3098,49 @@ export function createApiRouter(): Router {
 
   router.delete('/expenses/:id', requireAuth, requirePermission('expenses'), (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id, expense_code, title, amount FROM expenses WHERE id = ?').get(id) as
-      | { id: number; expense_code: string; title: string; amount: number }
+    const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id) as
+      | { id: number; expense_code: string; title: string; amount: number; category: string }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Expense not found.' });
       return;
     }
 
-    db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
-    recordActivityLog(db, {
-      user_id: req.authUser!.id || null,
-      username: req.authUser!.username,
-      user_role: req.authUser!.role,
-      action: 'DELETE_EXPENSE',
-      module: 'expenses',
-      target_id: existing.expense_code,
-      details: `Deleted expense ${existing.expense_code} (${existing.title}, UGX ${existing.amount.toLocaleString('en-UG')}).`,
-      ip_address: getClientIp(req),
-    });
-    res.json({ ok: true });
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'expense',
+        entityId: id,
+        displayName: `${existing.expense_code} — ${existing.title}`,
+        summary: `UGX ${Number(existing.amount).toLocaleString('en-UG')} (${existing.category})`,
+        payload: { expense: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'DELETE_EXPENSE',
+        module: 'expenses',
+        target_id: existing.expense_code,
+        details: `Deleted expense ${existing.expense_code} (${existing.title}, UGX ${existing.amount.toLocaleString('en-UG')}) -> moved to Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Expense Deleted',
+        message: `${req.authUser!.full_name} deleted expense ${existing.expense_code} (${existing.title}) to Recycle Bin.`,
+        category: 'Expenses',
+        entity_type: 'expense',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete expense.' });
+    }
   });
 
   // ---------------- ACADEMICS & P7 UNEB PLE MARK LISTS ----------------
@@ -2725,21 +3187,71 @@ export function createApiRouter(): Router {
     res.json({ marks });
   });
 
-  router.post('/academics', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
-    const { student_id, term_year, exam_name, english_score, math_score, science_score, sst_score } = req.body ?? {};
-    const sid = Number(student_id);
-    const eng = Number(english_score);
-    const math = Number(math_score);
-    const sci = Number(science_score);
-    const sst = Number(sst_score);
+  const syncReportCardCoreSubjects = (
+    studentId: number,
+    termYear: string,
+    scores: {
+      midEng: number;
+      midMath: number;
+      midSci: number;
+      midSst: number;
+      endEng: number;
+      endMath: number;
+      endSci: number;
+      endSst: number;
+    }
+  ) => {
+    const card = db
+      .prepare('SELECT id FROM report_cards WHERE student_id = ? AND term_year = ?')
+      .get(studentId, termYear) as { id: number } | undefined;
+    if (!card) return;
+    const stuRow = db
+      .prepare("SELECT TRIM(c.class_name || ' ' || c.stream) AS class_label FROM students s JOIN classes c ON c.id = s.class_id WHERE s.id = ?")
+      .get(studentId) as { class_label: string } | undefined;
+    const eligible = stuRow ? isUpperPrimaryEligible(stuRow.class_label) : false;
 
-    if (
-      !Number.isInteger(sid) ||
-      !term_year ||
-      !exam_name ||
-      [eng, math, sci, sst].some((v) => Number.isNaN(v) || v < 0 || v > 100)
-    ) {
-      res.status(400).json({ error: 'Valid student, term, exam name, and 0-100 subject marks are required.' });
+    const pairs: Array<{ code: string; mid: number; end: number }> = [
+      { code: 'ENG', mid: scores.midEng, end: scores.endEng },
+      { code: 'MTC', mid: scores.midMath, end: scores.endMath },
+      { code: 'SCI', mid: scores.midSci, end: scores.endSci },
+      { code: 'SST', mid: scores.midSst, end: scores.endSst },
+    ];
+    const updStmt = db.prepare(
+      `UPDATE report_card_subjects
+       SET mid_term_score = ?, end_term_score = ?, total_score = ?, grade = ?, teacher_remark = ?
+       WHERE report_card_id = ? AND UPPER(subject_code) = ?`
+    );
+    for (const p of pairs) {
+      const total = Math.max(0, Math.min(100, p.mid + p.end));
+      const grade = eligible && total > 0 ? scoreToPleGrade(total).code : '';
+      const remark = total > 0 ? defaultTeacherRemark(total) : 'Awaiting marks';
+      updStmt.run(p.mid, p.end, total, grade, remark, card.id, p.code);
+    }
+  };
+
+  router.post('/academics', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
+    const {
+      student_id,
+      term_year,
+      exam_name,
+      entry_phase,
+      english_score,
+      math_score,
+      science_score,
+      sst_score,
+      mid_english,
+      mid_math,
+      mid_science,
+      mid_sst,
+      end_english,
+      end_math,
+      end_science,
+      end_sst,
+    } = req.body ?? {};
+    const sid = Number(student_id);
+
+    if (!Number.isInteger(sid) || !term_year || !exam_name) {
+      res.status(400).json({ error: 'Valid student, term, and assessment name are required.' });
       return;
     }
 
@@ -2751,18 +3263,136 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const ple = calculatePleResults(eng, math, sci, sst);
     const cleanTerm = String(term_year).trim();
     const cleanExam = String(exam_name).trim();
+    const existingRow = db
+      .prepare('SELECT * FROM academic_marks WHERE student_id = ? AND term_year = ? AND exam_name = ?')
+      .get(sid, cleanTerm, cleanExam) as
+      | {
+          mid_english?: number;
+          mid_math?: number;
+          mid_science?: number;
+          mid_sst?: number;
+          end_english?: number;
+          end_math?: number;
+          end_science?: number;
+          end_sst?: number;
+          mid_term_saved?: number;
+          end_term_saved?: number;
+        }
+      | undefined;
+
+    const phase =
+      entry_phase === 'mid_term' || entry_phase === 'end_term' || entry_phase === 'combined'
+        ? entry_phase
+        : mid_english !== undefined && end_english === undefined
+          ? 'mid_term'
+          : end_english !== undefined && mid_english === undefined
+            ? 'end_term'
+            : 'combined';
+
+    let midEng = Number(existingRow?.mid_english ?? 0);
+    let midMath = Number(existingRow?.mid_math ?? 0);
+    let midSci = Number(existingRow?.mid_science ?? 0);
+    let midSst = Number(existingRow?.mid_sst ?? 0);
+    let endEng = Number(existingRow?.end_english ?? 0);
+    let endMath = Number(existingRow?.end_math ?? 0);
+    let endSci = Number(existingRow?.end_science ?? 0);
+    let endSst = Number(existingRow?.end_sst ?? 0);
+    let midSaved = existingRow?.mid_term_saved ? 1 : 0;
+    let endSaved = existingRow?.end_term_saved ? 1 : 0;
+
+    if (phase === 'mid_term') {
+      const mE = Math.round(Number(mid_english ?? english_score));
+      const mM = Math.round(Number(mid_math ?? math_score));
+      const mSc = Math.round(Number(mid_science ?? science_score));
+      const mSs = Math.round(Number(mid_sst ?? sst_score));
+      if ([mE, mM, mSc, mSs].some((v) => Number.isNaN(v) || v < 0 || v > 40)) {
+        res.status(400).json({ error: 'Mid-Term marks must be between 0 and 40 for every subject.' });
+        return;
+      }
+      midEng = mE;
+      midMath = mM;
+      midSci = mSc;
+      midSst = mSs;
+      midSaved = 1;
+    } else if (phase === 'end_term') {
+      const eE = Math.round(Number(end_english ?? english_score));
+      const eM = Math.round(Number(end_math ?? math_score));
+      const eSc = Math.round(Number(end_science ?? science_score));
+      const eSs = Math.round(Number(end_sst ?? sst_score));
+      if ([eE, eM, eSc, eSs].some((v) => Number.isNaN(v) || v < 0 || v > 60)) {
+        res.status(400).json({ error: 'End-of-Term marks must be between 0 and 60 for every subject.' });
+        return;
+      }
+      endEng = eE;
+      endMath = eM;
+      endSci = eSc;
+      endSst = eSs;
+      endSaved = 1;
+    } else {
+      const hasExplicitParts =
+        mid_english !== undefined || mid_math !== undefined || end_english !== undefined || end_math !== undefined;
+      if (hasExplicitParts) {
+        midEng = Math.max(0, Math.min(40, Math.round(Number(mid_english ?? 0))));
+        midMath = Math.max(0, Math.min(40, Math.round(Number(mid_math ?? 0))));
+        midSci = Math.max(0, Math.min(40, Math.round(Number(mid_science ?? 0))));
+        midSst = Math.max(0, Math.min(40, Math.round(Number(mid_sst ?? 0))));
+        endEng = Math.max(0, Math.min(60, Math.round(Number(end_english ?? 0))));
+        endMath = Math.max(0, Math.min(60, Math.round(Number(end_math ?? 0))));
+        endSci = Math.max(0, Math.min(60, Math.round(Number(end_science ?? 0))));
+        endSst = Math.max(0, Math.min(60, Math.round(Number(end_sst ?? 0))));
+        midSaved = 1;
+        endSaved = 1;
+      } else {
+        const eng = Number(english_score);
+        const math = Number(math_score);
+        const sci = Number(science_score);
+        const sst = Number(sst_score);
+        if ([eng, math, sci, sst].some((v) => Number.isNaN(v) || v < 0 || v > 100)) {
+          res.status(400).json({ error: 'Valid 0-100 subject marks are required.' });
+          return;
+        }
+        midEng = Math.min(40, Math.round(eng * 0.4));
+        midMath = Math.min(40, Math.round(math * 0.4));
+        midSci = Math.min(40, Math.round(sci * 0.4));
+        midSst = Math.min(40, Math.round(sst * 0.4));
+        endEng = Math.max(0, Math.min(60, Math.round(eng) - midEng));
+        endMath = Math.max(0, Math.min(60, Math.round(math) - midMath));
+        endSci = Math.max(0, Math.min(60, Math.round(sci) - midSci));
+        endSst = Math.max(0, Math.min(60, Math.round(sst) - midSst));
+        midSaved = 1;
+        endSaved = 1;
+      }
+    }
+
+    const totalEng = Math.max(0, Math.min(100, midEng + endEng));
+    const totalMath = Math.max(0, Math.min(100, midMath + endMath));
+    const totalSci = Math.max(0, Math.min(100, midSci + endSci));
+    const totalSst = Math.max(0, Math.min(100, midSst + endSst));
+    const ple = calculatePleResults(totalEng, totalMath, totalSci, totalSst);
 
     db.prepare(
       `INSERT INTO academic_marks (
          student_id, term_year, exam_name,
+         mid_english, mid_math, mid_science, mid_sst,
+         end_english, end_math, end_science, end_sst,
+         mid_term_saved, end_term_saved,
          english_score, math_score, science_score, sst_score,
          english_grade, math_grade, science_grade, sst_grade,
          total_marks, aggregate_score, division, recorded_by, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(student_id, term_year, exam_name) DO UPDATE SET
+         mid_english = excluded.mid_english,
+         mid_math = excluded.mid_math,
+         mid_science = excluded.mid_science,
+         mid_sst = excluded.mid_sst,
+         end_english = excluded.end_english,
+         end_math = excluded.end_math,
+         end_science = excluded.end_science,
+         end_sst = excluded.end_sst,
+         mid_term_saved = excluded.mid_term_saved,
+         end_term_saved = excluded.end_term_saved,
          english_score = excluded.english_score,
          math_score = excluded.math_score,
          science_score = excluded.science_score,
@@ -2780,10 +3410,20 @@ export function createApiRouter(): Router {
       sid,
       cleanTerm,
       cleanExam,
-      Math.round(eng),
-      Math.round(math),
-      Math.round(sci),
-      Math.round(sst),
+      midEng,
+      midMath,
+      midSci,
+      midSst,
+      endEng,
+      endMath,
+      endSci,
+      endSst,
+      midSaved,
+      endSaved,
+      totalEng,
+      totalMath,
+      totalSci,
+      totalSst,
       ple.english_grade,
       ple.math_grade,
       ple.science_grade,
@@ -2794,6 +3434,20 @@ export function createApiRouter(): Router {
       req.authUser!.full_name
     );
 
+    syncReportCardCoreSubjects(sid, cleanTerm, {
+      midEng,
+      midMath,
+      midSci,
+      midSst,
+      endEng,
+      endMath,
+      endSci,
+      endSst,
+    });
+
+    const phaseLabel =
+      phase === 'mid_term' ? 'Mid-Term (/40)' : phase === 'end_term' ? 'End-of-Term (/60)' : 'Combined (/100)';
+
     recordActivityLog(db, {
       user_id: req.authUser!.id || null,
       username: req.authUser!.username,
@@ -2801,8 +3455,16 @@ export function createApiRouter(): Router {
       action: 'UPSERT_MARKS',
       module: 'academics',
       target_id: student.admission_number,
-      details: `Saved ${cleanExam} (${cleanTerm}) marks for ${student.full_name}: Agg ${ple.aggregate_score} (${ple.division}).`,
+      details: `Saved ${phaseLabel} marks for ${student.full_name} (${cleanExam}, ${cleanTerm}): Total ${ple.total_marks}/400, Agg ${ple.aggregate_score} (${ple.division}).`,
       ip_address: getClientIp(req),
+    });
+    recordTransactionNotification(db, {
+      title: `${phaseLabel} Marks Saved`,
+      message: `${req.authUser!.full_name} entered ${phaseLabel} marks for ${student.full_name} (${cleanTerm}).`,
+      category: 'Academics',
+      entity_type: 'academic_mark',
+      target_id: student.admission_number,
+      actor_name: req.authUser!.full_name,
     });
 
     const saved = db
@@ -2826,41 +3488,153 @@ export function createApiRouter(): Router {
     }
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM academic_marks WHERE id = ?').get(id) as
-      | { id: number; student_id: number; term_year: string; exam_name: string }
+      | {
+          id: number;
+          student_id: number;
+          term_year: string;
+          exam_name: string;
+          mid_english?: number;
+          mid_math?: number;
+          mid_science?: number;
+          mid_sst?: number;
+          end_english?: number;
+          end_math?: number;
+          end_science?: number;
+          end_sst?: number;
+          mid_term_saved?: number;
+          end_term_saved?: number;
+        }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Exam record not found.' });
       return;
     }
 
-    const { term_year, exam_name, english_score, math_score, science_score, sst_score } = req.body ?? {};
-    const eng = Number(english_score);
-    const math = Number(math_score);
-    const sci = Number(science_score);
-    const sst = Number(sst_score);
+    const {
+      term_year,
+      exam_name,
+      entry_phase,
+      english_score,
+      math_score,
+      science_score,
+      sst_score,
+      mid_english,
+      mid_math,
+      mid_science,
+      mid_sst,
+      end_english,
+      end_math,
+      end_science,
+      end_sst,
+    } = req.body ?? {};
 
-    if ([eng, math, sci, sst].some((v) => Number.isNaN(v) || v < 0 || v > 100)) {
-      res.status(400).json({ error: 'All subject scores must be between 0 and 100.' });
-      return;
+    let midEng = Number(existing.mid_english ?? 0);
+    let midMath = Number(existing.mid_math ?? 0);
+    let midSci = Number(existing.mid_science ?? 0);
+    let midSst = Number(existing.mid_sst ?? 0);
+    let endEng = Number(existing.end_english ?? 0);
+    let endMath = Number(existing.end_math ?? 0);
+    let endSci = Number(existing.end_science ?? 0);
+    let endSst = Number(existing.end_sst ?? 0);
+    let midSaved = existing.mid_term_saved ? 1 : 0;
+    let endSaved = existing.end_term_saved ? 1 : 0;
+
+    if (entry_phase === 'mid_term') {
+      const mE = Math.round(Number(mid_english ?? english_score));
+      const mM = Math.round(Number(mid_math ?? math_score));
+      const mSc = Math.round(Number(mid_science ?? science_score));
+      const mSs = Math.round(Number(mid_sst ?? sst_score));
+      if ([mE, mM, mSc, mSs].some((v) => Number.isNaN(v) || v < 0 || v > 40)) {
+        res.status(400).json({ error: 'Mid-Term marks must be between 0 and 40.' });
+        return;
+      }
+      midEng = mE;
+      midMath = mM;
+      midSci = mSc;
+      midSst = mSs;
+      midSaved = 1;
+    } else if (entry_phase === 'end_term') {
+      const eE = Math.round(Number(end_english ?? english_score));
+      const eM = Math.round(Number(end_math ?? math_score));
+      const eSc = Math.round(Number(end_science ?? science_score));
+      const eSs = Math.round(Number(end_sst ?? sst_score));
+      if ([eE, eM, eSc, eSs].some((v) => Number.isNaN(v) || v < 0 || v > 60)) {
+        res.status(400).json({ error: 'End-of-Term marks must be between 0 and 60.' });
+        return;
+      }
+      endEng = eE;
+      endMath = eM;
+      endSci = eSc;
+      endSst = eSs;
+      endSaved = 1;
+    } else if (mid_english !== undefined || end_english !== undefined) {
+      midEng = Math.max(0, Math.min(40, Math.round(Number(mid_english ?? midEng))));
+      midMath = Math.max(0, Math.min(40, Math.round(Number(mid_math ?? midMath))));
+      midSci = Math.max(0, Math.min(40, Math.round(Number(mid_science ?? midSci))));
+      midSst = Math.max(0, Math.min(40, Math.round(Number(mid_sst ?? midSst))));
+      endEng = Math.max(0, Math.min(60, Math.round(Number(end_english ?? endEng))));
+      endMath = Math.max(0, Math.min(60, Math.round(Number(end_math ?? endMath))));
+      endSci = Math.max(0, Math.min(60, Math.round(Number(end_science ?? endSci))));
+      endSst = Math.max(0, Math.min(60, Math.round(Number(end_sst ?? endSst))));
+      midSaved = 1;
+      endSaved = 1;
+    } else {
+      const eng = Number(english_score);
+      const math = Number(math_score);
+      const sci = Number(science_score);
+      const sst = Number(sst_score);
+      if ([eng, math, sci, sst].some((v) => Number.isNaN(v) || v < 0 || v > 100)) {
+        res.status(400).json({ error: 'All subject scores must be between 0 and 100.' });
+        return;
+      }
+      midEng = Math.min(40, Math.round(eng * 0.4));
+      midMath = Math.min(40, Math.round(math * 0.4));
+      midSci = Math.min(40, Math.round(sci * 0.4));
+      midSst = Math.min(40, Math.round(sst * 0.4));
+      endEng = Math.max(0, Math.min(60, Math.round(eng) - midEng));
+      endMath = Math.max(0, Math.min(60, Math.round(math) - midMath));
+      endSci = Math.max(0, Math.min(60, Math.round(sci) - midSci));
+      endSst = Math.max(0, Math.min(60, Math.round(sst) - midSst));
+      midSaved = 1;
+      endSaved = 1;
     }
 
-    const ple = calculatePleResults(eng, math, sci, sst);
+    const totalEng = Math.max(0, Math.min(100, midEng + endEng));
+    const totalMath = Math.max(0, Math.min(100, midMath + endMath));
+    const totalSci = Math.max(0, Math.min(100, midSci + endSci));
+    const totalSst = Math.max(0, Math.min(100, midSst + endSst));
+    const ple = calculatePleResults(totalEng, totalMath, totalSci, totalSst);
+    const nextTerm = String(term_year || existing.term_year).trim();
+    const nextExam = String(exam_name || existing.exam_name).trim();
 
     db.prepare(
       `UPDATE academic_marks
        SET term_year = ?, exam_name = ?,
+           mid_english = ?, mid_math = ?, mid_science = ?, mid_sst = ?,
+           end_english = ?, end_math = ?, end_science = ?, end_sst = ?,
+           mid_term_saved = ?, end_term_saved = ?,
            english_score = ?, math_score = ?, science_score = ?, sst_score = ?,
            english_grade = ?, math_grade = ?, science_grade = ?, sst_grade = ?,
            total_marks = ?, aggregate_score = ?, division = ?,
            recorded_by = ?, updated_at = datetime('now')
        WHERE id = ?`
     ).run(
-      String(term_year || existing.term_year).trim(),
-      String(exam_name || existing.exam_name).trim(),
-      Math.round(eng),
-      Math.round(math),
-      Math.round(sci),
-      Math.round(sst),
+      nextTerm,
+      nextExam,
+      midEng,
+      midMath,
+      midSci,
+      midSst,
+      endEng,
+      endMath,
+      endSci,
+      endSst,
+      midSaved,
+      endSaved,
+      totalEng,
+      totalMath,
+      totalSci,
+      totalSst,
       ple.english_grade,
       ple.math_grade,
       ple.science_grade,
@@ -2871,6 +3645,17 @@ export function createApiRouter(): Router {
       req.authUser!.full_name,
       id
     );
+
+    syncReportCardCoreSubjects(existing.student_id, nextTerm, {
+      midEng,
+      midMath,
+      midSci,
+      midSst,
+      endEng,
+      endMath,
+      endSci,
+      endSst,
+    });
 
     const student = db.prepare('SELECT full_name, admission_number FROM students WHERE id = ?').get(existing.student_id) as {
       full_name: string;
@@ -2884,8 +3669,16 @@ export function createApiRouter(): Router {
       action: 'UPDATE_MARKS',
       module: 'academics',
       target_id: student.admission_number,
-      details: `Updated marks for ${student.full_name}: Agg ${ple.aggregate_score} (${ple.division}).`,
+      details: `Updated marks for ${student.full_name} (Mid/40 + EOT/60): Agg ${ple.aggregate_score} (${ple.division}).`,
       ip_address: getClientIp(req),
+    });
+    recordTransactionNotification(db, {
+      title: 'Academic Marks Updated',
+      message: `${req.authUser!.full_name} updated marks for ${student.full_name} (${nextTerm}).`,
+      category: 'Academics',
+      entity_type: 'academic_mark',
+      target_id: String(id),
+      actor_name: req.authUser!.full_name,
     });
 
     const updated = db
@@ -2909,28 +3702,54 @@ export function createApiRouter(): Router {
     const id = Number(req.params.id);
     const existing = db
       .prepare(
-        `SELECT am.id, s.full_name, s.admission_number, am.exam_name
+        `SELECT am.*, s.full_name, s.admission_number
          FROM academic_marks am JOIN students s ON s.id = am.student_id WHERE am.id = ?`
       )
-      .get(id) as { id: number; full_name: string; admission_number: string; exam_name: string } | undefined;
+      .get(id) as
+      | { id: number; full_name: string; admission_number: string; exam_name: string; term_year: string; total_marks: number }
+      | undefined;
 
     if (!existing) {
       res.status(404).json({ error: 'Exam record not found.' });
       return;
     }
 
-    db.prepare('DELETE FROM academic_marks WHERE id = ?').run(id);
-    recordActivityLog(db, {
-      user_id: req.authUser!.id || null,
-      username: req.authUser!.username,
-      user_role: req.authUser!.role,
-      action: 'DELETE_MARKS',
-      module: 'academics',
-      target_id: existing.admission_number,
-      details: `Removed ${existing.exam_name} marks for ${existing.full_name}.`,
-      ip_address: getClientIp(req),
-    });
-    res.json({ ok: true });
+    const rawMark = db.prepare('SELECT * FROM academic_marks WHERE id = ?').get(id);
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'academic_mark',
+        entityId: id,
+        displayName: `${existing.full_name} — ${existing.exam_name}`,
+        summary: `${existing.term_year} (Total ${existing.total_marks}/400)`,
+        payload: { mark: rawMark },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM academic_marks WHERE id = ?').run(id);
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'DELETE_MARKS',
+        module: 'academics',
+        target_id: existing.admission_number,
+        details: `Removed ${existing.exam_name} marks for ${existing.full_name} -> moved to Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Academic Marks Deleted',
+        message: `${req.authUser!.full_name} deleted ${existing.exam_name} marks for ${existing.full_name} to Recycle Bin.`,
+        category: 'Academics',
+        entity_type: 'academic_mark',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete exam record.' });
+    }
   });
 
   // ---------------- REPORTS ----------------
@@ -3173,7 +3992,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/finance/academic-years/:id', requireAuth, requireRole(['admin']), (req, res) => {
+  router.delete('/finance/academic-years/:id', requireAuth, requireAdminOrDirector, (req, res) => {
     const id = Number(req.params.id);
     db.prepare('DELETE FROM academic_years WHERE id = ?').run(id);
     res.json({ ok: true });
@@ -3246,9 +4065,40 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/finance/terms/:id', requireAuth, requireRole(['admin']), (req, res) => {
-    db.prepare('DELETE FROM school_terms WHERE id = ?').run(Number(req.params.id));
-    res.json({ ok: true });
+  router.delete('/finance/terms/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM school_terms WHERE id = ?').get(id) as
+      | { id: number; term_name: string; academic_year: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Term not found.' });
+      return;
+    }
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'school_term',
+        entityId: id,
+        displayName: `${existing.term_name} ${existing.academic_year}`,
+        summary: 'School term configuration',
+        payload: { term: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM school_terms WHERE id = ?').run(id);
+      recordTransactionNotification(db, {
+        title: 'School Term Deleted',
+        message: `${req.authUser!.full_name} deleted ${existing.term_name} ${existing.academic_year} to Recycle Bin.`,
+        category: 'Finance',
+        entity_type: 'school_term',
+        target_id: String(id),
+        actor_name: req.authUser!.full_name,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete term.' });
+    }
   });
 
   router.get('/finance/fee-categories', requireAuth, requirePermission('finance'), (_req, res) => {
@@ -3307,9 +4157,32 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/finance/fee-categories/:id', requireAuth, requireRole(['admin']), (req, res) => {
-    db.prepare('DELETE FROM fee_categories WHERE id = ?').run(Number(req.params.id));
-    res.json({ ok: true });
+  router.delete('/finance/fee-categories/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM fee_categories WHERE id = ?').get(id) as
+      | { id: number; name: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Fee category not found.' });
+      return;
+    }
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'fee_category',
+        entityId: id,
+        displayName: existing.name,
+        summary: 'Fee category configuration',
+        payload: { category: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM fee_categories WHERE id = ?').run(id);
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete fee category.' });
+    }
   });
 
   router.get('/finance/fee-structures', requireAuth, requirePermission('finance'), (_req, res) => {
@@ -3382,9 +4255,32 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/finance/fee-structures/:id', requireAuth, requireRole(['admin']), (req, res) => {
-    db.prepare('DELETE FROM fee_structures WHERE id = ?').run(Number(req.params.id));
-    res.json({ ok: true });
+  router.delete('/finance/fee-structures/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM fee_structures WHERE id = ?').get(id) as
+      | { id: number; term_year: string; amount: number }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Fee structure not found.' });
+      return;
+    }
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'fee_structure',
+        entityId: id,
+        displayName: `Fee Structure (${existing.term_year})`,
+        summary: `Amount UGX ${Number(existing.amount).toLocaleString('en-UG')}`,
+        payload: { structure: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM fee_structures WHERE id = ?').run(id);
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete fee structure.' });
+    }
   });
 
   router.post('/finance/assign-fees', requireAuth, requirePermission('finance'), (req: AuthenticatedRequest, res) => {
@@ -3428,6 +4324,14 @@ export function createApiRouter(): Router {
         target_id: String(cid),
         details: `Assigned fee (Day: UGX ${fee.toLocaleString('en-UG')}, Boarding: UGX ${nextBoarding.toLocaleString('en-UG')}) to ${targetIds.length} student(s) in ${cls.class_name} ${cls.stream}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Class Fees Assigned',
+        message: `${req.authUser!.full_name} updated tuition fees for ${cls.class_name} ${cls.stream} (${targetIds.length} learners).`,
+        category: 'Finance',
+        entity_type: 'class',
+        target_id: String(cid),
+        actor_name: req.authUser!.full_name,
       });
       db.exec('COMMIT');
       res.json({ updated_count: targetIds.length });
@@ -3509,6 +4413,14 @@ export function createApiRouter(): Router {
         target_id: resolvedLabel,
         details: `Rolled over ${activeStudents.length} active student(s) to ${resolvedLabel}. Arrears carried: UGX ${totalCarriedArrears.toLocaleString('en-UG')}. New expected fee total: UGX ${newExpectedTotal.toLocaleString('en-UG')}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Next Term Fee Rollover',
+        message: `${req.authUser!.full_name} rolled ${activeStudents.length} active students into ${resolvedLabel}.`,
+        category: 'Finance',
+        entity_type: 'term_rollover',
+        target_id: resolvedLabel,
+        actor_name: req.authUser!.full_name,
       });
 
       db.exec('COMMIT');
@@ -3670,9 +4582,32 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.delete('/academics/subjects/:id', requireAuth, requireRole(['admin']), (req, res) => {
-    db.prepare('DELETE FROM subjects WHERE id = ?').run(Number(req.params.id));
-    res.json({ ok: true });
+  router.delete('/academics/subjects/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM subjects WHERE id = ?').get(id) as
+      | { id: number; code: string; name: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Subject not found.' });
+      return;
+    }
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'subject',
+        entityId: id,
+        displayName: `${existing.name} (${existing.code})`,
+        summary: 'Curriculum subject',
+        payload: { subject: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM subjects WHERE id = ?').run(id);
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to delete subject.' });
+    }
   });
 
   router.get('/academics/subject-assignments', requireAuth, requirePermission(['academics', 'report_cards']), (_req, res) => {
@@ -3732,9 +4667,30 @@ export function createApiRouter(): Router {
     res.status(201).json({ assignment: saved });
   });
 
-  router.delete('/academics/subject-assignments/:id', requireAuth, requirePermission('academics'), (req, res) => {
-    db.prepare('DELETE FROM subject_assignments WHERE id = ?').run(Number(req.params.id));
-    res.json({ ok: true });
+  router.delete('/academics/subject-assignments/:id', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM subject_assignments WHERE id = ?').get(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Subject assignment not found.' });
+      return;
+    }
+    db.exec('BEGIN');
+    try {
+      archiveToRecycleBin({
+        entityType: 'subject_assignment',
+        entityId: id,
+        displayName: `Subject Assignment #${id}`,
+        summary: 'Teacher subject allocation',
+        payload: { assignment: existing },
+        user: req.authUser!,
+      });
+      db.prepare('DELETE FROM subject_assignments WHERE id = ?').run(id);
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'Failed to remove subject assignment.' });
+    }
   });
 
   router.post('/academics/promote', requireAuth, requirePermission('academics'), (req: AuthenticatedRequest, res) => {
@@ -3758,14 +4714,18 @@ export function createApiRouter(): Router {
     const ids = student_ids.map(Number).filter(Number.isInteger);
     db.exec('BEGIN');
     try {
-      const updateStmt = db.prepare('UPDATE students SET class_id = ? WHERE id = ?');
+      const selectStuStmt = db.prepare('SELECT id_issued_year FROM students WHERE id = ?');
+      const updateStmt = db.prepare('UPDATE students SET class_id = ?, id_valid_until_year = ? WHERE id = ?');
       let totalArrearsCarried = 0;
       for (const sid of ids) {
         if (shouldCarryForward) {
           const carried = rollForwardStudentAccount(db, sid, { clearCustomFee: !shouldKeepCustomFee });
           totalArrearsCarried += carried.arrearsCarried;
         }
-        updateStmt.run(targetId, sid);
+        const row = selectStuStmt.get(sid) as { id_issued_year?: number } | undefined;
+        const issuedYr = row?.id_issued_year || new Date().getFullYear();
+        const validUntil = computeStudentIdValidity(`${targetClass.class_name} ${targetClass.stream}`, issuedYr).validUntilYear;
+        updateStmt.run(targetId, validUntil, sid);
         recalculateStudentBalance(db, sid);
       }
 
@@ -3778,6 +4738,14 @@ export function createApiRouter(): Router {
         target_id: String(targetId),
         details: `Promoted ${ids.length} student(s) to ${targetClass.class_name} ${targetClass.stream}${shouldCarryForward ? ` (carried forward UGX ${totalArrearsCarried.toLocaleString('en-UG')} arrears + new class fees)` : ''}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Students Promoted',
+        message: `${req.authUser!.full_name} promoted ${ids.length} learner(s) to ${targetClass.class_name} ${targetClass.stream}.`,
+        category: 'Academics',
+        entity_type: 'class',
+        target_id: String(targetId),
+        actor_name: req.authUser!.full_name,
       });
       db.exec('COMMIT');
       res.json({
@@ -3870,28 +4838,59 @@ export function createApiRouter(): Router {
         };
       });
     } else {
-      const latestExam = db
+      const termExams = db
         .prepare(
-          `SELECT english_score, math_score, science_score, sst_score
+          `SELECT english_score, math_score, science_score, sst_score,
+                  mid_english, mid_math, mid_science, mid_sst,
+                  end_english, end_math, end_science, end_sst,
+                  mid_term_saved, end_term_saved
            FROM academic_marks
            WHERE student_id = ? AND term_year = ?
-           ORDER BY updated_at DESC, id DESC
-           LIMIT 1`
+           ORDER BY updated_at DESC, id DESC`
         )
-        .get(studentId, termYear) as
-        | { english_score: number; math_score: number; science_score: number; sst_score: number }
-        | undefined;
+        .all(studentId, termYear) as Array<{
+        english_score: number;
+        math_score: number;
+        science_score: number;
+        sst_score: number;
+        mid_english?: number;
+        mid_math?: number;
+        mid_science?: number;
+        mid_sst?: number;
+        end_english?: number;
+        end_math?: number;
+        end_science?: number;
+        end_sst?: number;
+        mid_term_saved?: number;
+        end_term_saved?: number;
+      }>;
+
+      const latestExam = termExams[0];
+      const latestMid = termExams.find((r) => r.mid_term_saved) ?? latestExam;
+      const latestEnd = termExams.find((r) => r.end_term_saved) ?? latestExam;
 
       const activeSubjects = db
         .prepare("SELECT code, name, is_ple_core FROM subjects WHERE status = 'Active' ORDER BY is_ple_core DESC, id ASC")
         .all() as Array<{ code: string; name: string; is_ple_core: number }>;
 
-      const scoreByCode: Record<string, number> = latestExam
+      const partByCode: Record<string, { mid: number; eot: number }> = latestExam
         ? {
-            ENG: latestExam.english_score,
-            MTC: latestExam.math_score,
-            SCI: latestExam.science_score,
-            SST: latestExam.sst_score,
+            ENG: {
+              mid: latestMid?.mid_term_saved ? Number(latestMid.mid_english || 0) : Math.min(40, Math.round((latestExam.english_score || 0) * 0.4)),
+              eot: latestEnd?.end_term_saved ? Number(latestEnd.end_english || 0) : Math.max(0, Math.min(60, (latestExam.english_score || 0) - Math.min(40, Math.round((latestExam.english_score || 0) * 0.4)))),
+            },
+            MTC: {
+              mid: latestMid?.mid_term_saved ? Number(latestMid.mid_math || 0) : Math.min(40, Math.round((latestExam.math_score || 0) * 0.4)),
+              eot: latestEnd?.end_term_saved ? Number(latestEnd.end_math || 0) : Math.max(0, Math.min(60, (latestExam.math_score || 0) - Math.min(40, Math.round((latestExam.math_score || 0) * 0.4)))),
+            },
+            SCI: {
+              mid: latestMid?.mid_term_saved ? Number(latestMid.mid_science || 0) : Math.min(40, Math.round((latestExam.science_score || 0) * 0.4)),
+              eot: latestEnd?.end_term_saved ? Number(latestEnd.end_science || 0) : Math.max(0, Math.min(60, (latestExam.science_score || 0) - Math.min(40, Math.round((latestExam.science_score || 0) * 0.4)))),
+            },
+            SST: {
+              mid: latestMid?.mid_term_saved ? Number(latestMid.mid_sst || 0) : Math.min(40, Math.round((latestExam.sst_score || 0) * 0.4)),
+              eot: latestEnd?.end_term_saved ? Number(latestEnd.end_sst || 0) : Math.max(0, Math.min(60, (latestExam.sst_score || 0) - Math.min(40, Math.round((latestExam.sst_score || 0) * 0.4)))),
+            },
           }
         : {};
 
@@ -3907,18 +4906,18 @@ export function createApiRouter(): Router {
             ];
 
       subjects = baseRows.map((sub, idx) => {
-        const rawTotal = scoreByCode[sub.code] ?? 0;
-        const total = Math.max(0, Math.min(100, Math.round(rawTotal)));
-        const mid = Math.min(40, Math.round(total * 0.4));
-        const eot = Math.max(0, Math.min(60, total - mid));
+        const hit = partByCode[sub.code];
+        const mid = hit ? Math.max(0, Math.min(40, Math.round(hit.mid))) : 0;
+        const eot = hit ? Math.max(0, Math.min(60, Math.round(hit.eot))) : 0;
+        const total = Math.max(0, Math.min(100, mid + eot));
         return {
           subject_code: sub.code,
           subject_name: sub.name,
           is_ple_core: sub.is_ple_core ? 1 : 0,
           mid_term_score: mid,
           end_term_score: eot,
-          total_score: mid + eot,
-          grade: eligible && (mid + eot > 0 || latestExam) ? scoreToPleGrade(mid + eot).code : '',
+          total_score: total,
+          grade: eligible && (total > 0 || Boolean(latestExam)) ? scoreToPleGrade(total).code : '',
           teacher_remark: total > 0 ? defaultTeacherRemark(total) : 'Enter marks',
           teacher_initials: '',
           sort_order: idx + 1,
@@ -4110,6 +5109,14 @@ export function createApiRouter(): Router {
         target_id: `${studentId}-${cleanTerm}`,
         details: `Saved End-of-Term report card (40%/60%) for ${studentRow.full_name} (${studentRow.class_label}, ${cleanTerm}).`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Report Card Saved',
+        message: `${req.authUser!.full_name} saved End-of-Term report card for ${studentRow.full_name} (${cleanTerm}).`,
+        category: 'Academics',
+        entity_type: 'report_card',
+        target_id: `${studentId}-${cleanTerm}`,
+        actor_name: req.authUser!.full_name,
       });
 
       db.exec('COMMIT');
@@ -4333,10 +5340,16 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const voucher =
+    const isOfflineSync = req.headers['x-offline-sync'] === '1';
+    let voucher =
       typeof voucher_number === 'string' && voucher_number.trim()
         ? voucher_number.trim().toUpperCase()
         : generateNextStaffVoucher();
+
+    if (isOfflineSync) {
+      const conflict = db.prepare('SELECT id FROM staff_payments WHERE voucher_number = ?').get(voucher);
+      if (conflict) voucher = generateNextStaffVoucher();
+    }
 
     // Calculate cumulative paid for this staff member in this month to show true remaining balance
     const prevPaidRow = db
@@ -4374,6 +5387,14 @@ export function createApiRouter(): Router {
         target_id: voucher,
         details: `Paid UGX ${paid.toLocaleString('en-UG')} to ${staffMember.full_name} (${cleanMonth}, voucher ${voucher}).`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Staff Salary Payment',
+        message: `${req.authUser!.full_name} paid UGX ${paid.toLocaleString('en-UG')} to ${staffMember.full_name} (${cleanMonth}, ${voucher}).`,
+        category: 'Payroll',
+        entity_type: 'staff_payment',
+        target_id: voucher,
+        actor_name: req.authUser!.full_name,
       });
 
       const created = db
@@ -4446,6 +5467,14 @@ export function createApiRouter(): Router {
       details: `Updated staff payment voucher ${existing.voucher_number} to UGX ${paid.toLocaleString('en-UG')}.`,
       ip_address: getClientIp(req),
     });
+    recordTransactionNotification(db, {
+      title: 'Staff Voucher Updated',
+      message: `${req.authUser!.full_name} updated staff voucher ${existing.voucher_number} to UGX ${paid.toLocaleString('en-UG')}.`,
+      category: 'Payroll',
+      entity_type: 'staff_payment',
+      target_id: existing.voucher_number,
+      actor_name: req.authUser!.full_name,
+    });
 
     const updated = db
       .prepare(
@@ -4459,15 +5488,24 @@ export function createApiRouter(): Router {
     res.json({ payment: updated });
   });
 
-  router.delete('/staff-payments/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.delete('/staff-payments/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT voucher_number FROM staff_payments WHERE id = ?').get(id) as
-      | { voucher_number: string }
+    const existing = db.prepare('SELECT * FROM staff_payments WHERE id = ?').get(id) as
+      | Record<string, unknown>
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Staff payment voucher not found.' });
       return;
     }
+    const voucherNo = String(existing.voucher_number || `SPV-${id}`);
+    archiveToRecycleBin({
+      entityType: 'staff_payment',
+      entityId: id,
+      displayName: `Staff Voucher ${voucherNo}`,
+      summary: `Month: ${String(existing.payment_month || '')} • Paid UGX ${Number(existing.amount_paid || 0).toLocaleString('en-UG')}`,
+      payload: { payment: existing },
+      user: req.authUser!,
+    });
     db.prepare('DELETE FROM staff_payments WHERE id = ?').run(id);
     recordActivityLog(db, {
       user_id: req.authUser!.id || null,
@@ -4475,9 +5513,17 @@ export function createApiRouter(): Router {
       user_role: req.authUser!.role,
       action: 'DELETE_STAFF_PAYMENT',
       module: 'staff_payments',
-      target_id: existing.voucher_number,
-      details: `Deleted staff payment voucher ${existing.voucher_number}.`,
+      target_id: voucherNo,
+      details: `Moved staff payment voucher ${voucherNo} to Recycle Bin.`,
       ip_address: getClientIp(req),
+    });
+    recordTransactionNotification(db, {
+      title: 'Staff Voucher Moved to Recycle Bin',
+      message: `${req.authUser!.full_name} deleted staff payment voucher ${voucherNo}.`,
+      category: 'Payroll',
+      entity_type: 'staff_payment',
+      target_id: voucherNo,
+      actor_name: req.authUser!.full_name,
     });
     res.json({ ok: true });
   });
@@ -4674,7 +5720,7 @@ export function createApiRouter(): Router {
     }
   );
 
-  router.post('/attendance/teachers/absent', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/attendance/teachers/absent', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const staffId = Number(req.body?.staff_id);
     const { date: serverDate } = getKampalaDateAndTime();
     const targetDate =
@@ -4866,6 +5912,14 @@ export function createApiRouter(): Router {
         target_id: `${classRow.class_label}-${targetDate}`,
         details: `Recorded class attendance for ${classRow.class_label} (${records.length} pupils) on ${targetDate} at ${serverNow.time}.`,
         ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Class Roll Call Saved',
+        message: `${req.authUser!.full_name} saved ${classRow.class_label} attendance (${records.length} pupils) for ${targetDate}.`,
+        category: 'Attendance',
+        entity_type: 'attendance',
+        target_id: `${classRow.class_label}-${targetDate}`,
+        actor_name: req.authUser!.full_name,
       });
       db.exec('COMMIT');
       res.json({ ok: true, marked_at: serverNow.time, attendance_date: targetDate });
@@ -5066,6 +6120,7 @@ export function createApiRouter(): Router {
 
     const staffRoleMap: Record<UserRole, string> = {
       admin: 'Headteacher / Admin',
+      director: 'School Director',
       bursar: 'School Bursar',
       teacher: 'Class Teacher',
     };
@@ -5106,7 +6161,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ message: saved });
   });
 
-  router.delete('/chat/messages/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.delete('/chat/messages/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) {
       res.status(400).json({ error: 'Invalid chat message ID.' });
@@ -5171,12 +6226,12 @@ export function createApiRouter(): Router {
     return `${relUrl}?v=${Date.now()}`;
   };
 
-  router.get('/website-media', requireAuth, requireRole(['admin']), (_req, res) => {
+  router.get('/website-media', requireAuth, requireAdminOrDirector, (_req, res) => {
     const media = db.prepare('SELECT * FROM website_media ORDER BY id ASC').all();
     res.json({ media });
   });
 
-  router.post('/website-media/replace', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/website-media/replace', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const { slot_key, dataBase64, title, caption, category } = req.body ?? {};
     const cleanSlot = typeof slot_key === 'string' ? slot_key.trim() : '';
     if (!cleanSlot) {
@@ -5245,12 +6300,20 @@ export function createApiRouter(): Router {
       details: `Updated live website image "${existing.slot_key}" -> ${nextFilename}`,
       ip_address: getClientIp(req),
     });
+    recordTransactionNotification(db, {
+      title: 'Website Image Updated',
+      message: `${req.authUser!.full_name} updated live website image "${nextTitle}".`,
+      category: 'Website',
+      entity_type: 'website_media',
+      target_id: String(existing.id),
+      actor_name: req.authUser!.full_name,
+    });
 
     const updated = db.prepare('SELECT * FROM website_media WHERE id = ?').get(existing.id);
     res.json({ item: updated, message: `Updated ${existing.title} live on the school website.` });
   });
 
-  router.post('/website-media/add', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/website-media/add', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const { folder, title, caption, category, filename, dataBase64 } = req.body ?? {};
     if (typeof dataBase64 !== 'string' || !dataBase64.trim()) {
       res.status(400).json({ error: 'Please select an image file to upload.' });
@@ -5296,15 +6359,23 @@ export function createApiRouter(): Router {
       details: `Added live website image "${targetFile}" into ${safeFolder}`,
       ip_address: getClientIp(req),
     });
+    recordTransactionNotification(db, {
+      title: 'Website Gallery Photo Added',
+      message: `${req.authUser!.full_name} published new gallery photo "${cleanTitle}".`,
+      category: 'Website',
+      entity_type: 'website_media',
+      target_id: String(createdId),
+      actor_name: req.authUser!.full_name,
+    });
 
     const created = db.prepare('SELECT * FROM website_media WHERE id = ?').get(createdId);
     res.status(201).json({ item: created, message: `"${targetFile}" added and published live.` });
   });
 
-  router.post('/website-media/:id/reset', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.post('/website-media/:id/reset', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM website_media WHERE id = ?').get(id) as
-      | { id: number; slot_key: string; folder: 'root' | 'staff' | 'students'; filename: string; default_url: string; is_custom: number }
+      | { id: number; slot_key: string; folder: 'root' | 'staff' | 'students'; filename: string; default_url: string; is_custom: number; title?: string }
       | undefined;
 
     if (!existing) {
@@ -5327,37 +6398,486 @@ export function createApiRouter(): Router {
        WHERE id = ?`
     ).run(defaultFilename, existing.default_url, existing.id);
 
+    recordTransactionNotification(db, {
+      title: 'Website Image Reset',
+      message: `${req.authUser!.full_name} restored default photo for "${existing.title || existing.slot_key}".`,
+      category: 'Website',
+      entity_type: 'website_media',
+      target_id: String(existing.id),
+      actor_name: req.authUser!.full_name,
+    });
+
     const updated = db.prepare('SELECT * FROM website_media WHERE id = ?').get(existing.id);
     res.json({ item: updated, message: 'Restored original bundled image.' });
   });
 
-  router.delete('/website-media/:id', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+  router.delete('/website-media/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM website_media WHERE id = ?').get(id) as
-      | { id: number; folder: 'root' | 'staff' | 'students'; filename: string; is_custom: number }
+      | Record<string, unknown>
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Media item not found.' });
       return;
     }
-    if (existing.is_custom !== 1) {
+    if (Number(existing.is_custom) !== 1) {
       res.status(400).json({ error: 'Built-in website image slots cannot be deleted; use Replace Image or Reset.' });
       return;
     }
 
-    const sub = existing.folder === 'staff' ? 'staff' : existing.folder === 'students' ? 'students' : '';
-    for (const baseRoot of [
-      path.join(UPLOADS_ROOT, 'website_media'),
-      path.resolve(process.cwd(), 'public', 'assets', 'images'),
-    ]) {
-      const target = sub ? path.join(baseRoot, sub, path.basename(existing.filename)) : path.join(baseRoot, path.basename(existing.filename));
-      if (fs.existsSync(target)) {
-        try { fs.unlinkSync(target); } catch { /* ignore */ }
+    archiveToRecycleBin({
+      entityType: 'website_media',
+      entityId: id,
+      displayName: String(existing.title || existing.filename || `Media #${id}`),
+      summary: `Folder: ${String(existing.folder || 'root')} • Category: ${String(existing.category || 'Campus')}`,
+      payload: { media: existing },
+      user: req.authUser!,
+    });
+
+    db.prepare('DELETE FROM website_media WHERE id = ?').run(id);
+    recordTransactionNotification(db, {
+      title: 'Website Photo Moved to Recycle Bin',
+      message: `${req.authUser!.full_name} removed custom gallery photo "${String(existing.title || existing.filename)}".`,
+      category: 'Website',
+      entity_type: 'website_media',
+      target_id: String(id),
+      actor_name: req.authUser!.full_name,
+    });
+    res.json({ ok: true, message: 'Custom gallery photo moved to Recycle Bin.' });
+  });
+
+  // ---------------- TRANSACTION NOTIFICATIONS ----------------
+
+  router.get('/notifications', requireAuth, (req: AuthenticatedRequest, res) => {
+    const readerKey = req.authUser!.username || `user_${req.authUser!.id}`;
+    const rows = db
+      .prepare('SELECT id, title, message, category, entity_type, target_id, actor_name, read_by_json, created_at FROM notifications ORDER BY id DESC LIMIT 60')
+      .all() as Array<{
+      id: number;
+      title: string;
+      message: string;
+      category: string;
+      entity_type: string;
+      target_id: string;
+      actor_name: string;
+      read_by_json: string;
+      created_at: string;
+    }>;
+
+    const notifications = rows.map((row) => {
+      let readList: string[] = [];
+      try {
+        const parsed = JSON.parse(row.read_by_json);
+        if (Array.isArray(parsed)) readList = parsed.map(String);
+      } catch {
+        readList = [];
+      }
+      return {
+        id: row.id,
+        title: row.title,
+        message: row.message,
+        category: row.category,
+        entity_type: row.entity_type,
+        target_id: row.target_id,
+        actor_name: row.actor_name,
+        is_read: readList.includes(readerKey),
+        created_at: row.created_at,
+      };
+    });
+
+    const unread_count = notifications.filter((n) => !n.is_read).length;
+    res.json({ notifications, unread_count });
+  });
+
+  router.post('/notifications/:id/read', requireAuth, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const readerKey = req.authUser!.username || `user_${req.authUser!.id}`;
+    const row = db.prepare('SELECT id, read_by_json FROM notifications WHERE id = ?').get(id) as
+      | { id: number; read_by_json: string }
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Notification not found.' });
+      return;
+    }
+    let readList: string[] = [];
+    try {
+      const parsed = JSON.parse(row.read_by_json);
+      if (Array.isArray(parsed)) readList = parsed.map(String);
+    } catch {
+      readList = [];
+    }
+    if (!readList.includes(readerKey)) {
+      readList.push(readerKey);
+      db.prepare('UPDATE notifications SET read_by_json = ? WHERE id = ?').run(JSON.stringify(readList), id);
+    }
+    res.json({ ok: true });
+  });
+
+  router.post('/notifications/read-all', requireAuth, (req: AuthenticatedRequest, res) => {
+    const readerKey = req.authUser!.username || `user_${req.authUser!.id}`;
+    const rows = db
+      .prepare('SELECT id, read_by_json FROM notifications ORDER BY id DESC LIMIT 120')
+      .all() as Array<{ id: number; read_by_json: string }>;
+    const upd = db.prepare('UPDATE notifications SET read_by_json = ? WHERE id = ?');
+    for (const row of rows) {
+      let readList: string[] = [];
+      try {
+        const parsed = JSON.parse(row.read_by_json);
+        if (Array.isArray(parsed)) readList = parsed.map(String);
+      } catch {
+        readList = [];
+      }
+      if (!readList.includes(readerKey)) {
+        readList.push(readerKey);
+        upd.run(JSON.stringify(readList), row.id);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  // ---------------- RECYCLE BIN (ADMIN & DIRECTOR ONLY) ----------------
+
+  router.get('/recycle-bin', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    const entityType = typeof req.query.entity_type === 'string' ? req.query.entity_type.trim() : '';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+
+    const conditions: string[] = [];
+    const params: string[] = [];
+    if (entityType && entityType !== 'ALL') {
+      conditions.push('entity_type = ?');
+      params.push(entityType);
+    }
+    if (search) {
+      conditions.push('(LOWER(display_name) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(deleted_by) LIKE ?)');
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const items = db
+      .prepare(
+        `SELECT id, entity_type, entity_id, display_name, summary, deleted_by, deleted_by_role, deleted_at
+         FROM recycle_bin
+         ${where}
+         ORDER BY datetime(deleted_at) DESC, id DESC`
+      )
+      .all(...params);
+
+    res.json({ items });
+  });
+
+  router.post('/recycle-bin/:id/restore', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    if (!isRecycleBinAuthorized(req.authUser)) {
+      res.status(403).json({ error: 'Only Admin or School Director can restore deleted records.' });
+      return;
+    }
+
+    const binId = Number(req.params.id);
+    const entry = db.prepare('SELECT * FROM recycle_bin WHERE id = ?').get(binId) as
+      | {
+          id: number;
+          entity_type: RecycleBinEntityType;
+          entity_id: number;
+          display_name: string;
+          summary: string;
+          payload_json: string;
+        }
+      | undefined;
+
+    if (!entry) {
+      res.status(404).json({ error: 'Recycle Bin item not found.' });
+      return;
+    }
+
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(entry.payload_json) as Record<string, unknown>;
+    } catch {
+      res.status(400).json({ error: 'Corrupted recycle bin snapshot cannot be restored.' });
+      return;
+    }
+
+    const insertRecordFromRow = (table: string, row: Record<string, unknown>, omitColumns: string[] = []): number => {
+      const keys = Object.keys(row).filter((k) => !omitColumns.includes(k));
+      const colsSql = keys.join(', ');
+      const placeholders = keys.map(() => '?').join(', ');
+      const values = keys.map((k) => (row[k] === undefined ? null : (row[k] as string | number | null)));
+      const info = db.prepare(`INSERT INTO ${table} (${colsSql}) VALUES (${placeholders})`).run(...values);
+      return Number(info.lastInsertRowid);
+    };
+
+    db.exec('BEGIN');
+    try {
+      if (entry.entity_type === 'student') {
+        const stu = (payload.student ?? {}) as Record<string, unknown>;
+        const existingId = Number(stu.id || entry.entity_id);
+        let fallbackClassId = Number(stu.class_id || 1);
+        const classExists = db.prepare('SELECT id FROM classes WHERE id = ?').get(fallbackClassId) as { id: number } | undefined;
+        if (!classExists) {
+          const firstCls = db.prepare("SELECT id FROM classes WHERE class_name <> 'Unassigned' ORDER BY id ASC LIMIT 1").get() as { id: number } | undefined;
+          if (firstCls) fallbackClassId = firstCls.id;
+        }
+        const stuWithClass: Record<string, unknown> = { ...stu, class_id: fallbackClassId };
+        const idCollision = db.prepare('SELECT id FROM students WHERE id = ?').get(existingId);
+        const admCollision = db.prepare('SELECT id FROM students WHERE admission_number = ?').get(String(stu.admission_number || ''));
+        if (admCollision) {
+          stuWithClass.admission_number = generateNextAdmissionNumber(db);
+        }
+        const targetStudentId = idCollision
+          ? insertRecordFromRow('students', stuWithClass, ['id'])
+          : insertRecordFromRow('students', stuWithClass, []);
+
+        for (const p of (Array.isArray(payload.payments) ? payload.payments : []) as Array<Record<string, unknown>>) {
+          const recCollision = db.prepare('SELECT id FROM finance_payments WHERE receipt_number = ?').get(String(p.receipt_number || ''));
+          const receiptNo = recCollision ? generateNextReceiptNumber(db) : String(p.receipt_number || generateNextReceiptNumber(db));
+          insertRecordFromRow('finance_payments', { ...p, student_id: targetStudentId, receipt_number: receiptNo }, ['id']);
+        }
+        for (const m of (Array.isArray(payload.marks) ? payload.marks : []) as Array<Record<string, unknown>>) {
+          db.prepare('DELETE FROM academic_marks WHERE student_id = ? AND term_year = ? AND exam_name = ?').run(
+            targetStudentId,
+            String(m.term_year || ''),
+            String(m.exam_name || '')
+          );
+          insertRecordFromRow('academic_marks', { ...m, student_id: targetStudentId }, ['id']);
+        }
+        const rcSubjects = (Array.isArray(payload.reportCardSubjects) ? payload.reportCardSubjects : []) as Array<Record<string, unknown>>;
+        for (const rc of (Array.isArray(payload.reportCards) ? payload.reportCards : []) as Array<Record<string, unknown>>) {
+          const oldCardId = Number(rc.id);
+          const newCardId = insertRecordFromRow('report_cards', { ...rc, student_id: targetStudentId }, ['id']);
+          for (const rcs of rcSubjects.filter((s) => Number(s.report_card_id) === oldCardId)) {
+            insertRecordFromRow('report_card_subjects', { ...rcs, report_card_id: newCardId }, ['id']);
+          }
+        }
+        for (const att of (Array.isArray(payload.attendance) ? payload.attendance : []) as Array<Record<string, unknown>>) {
+          insertRecordFromRow('student_attendance', { ...att, student_id: targetStudentId, class_id: fallbackClassId }, ['id']);
+        }
+        recalculateStudentBalance(db, targetStudentId);
+      } else if (entry.entity_type === 'staff') {
+        const stf = (payload.staff ?? {}) as Record<string, unknown>;
+        const idCollision = db.prepare('SELECT id FROM staff WHERE id = ?').get(Number(stf.id || entry.entity_id));
+        const codeCollision = db.prepare('SELECT id FROM staff WHERE staff_id = ?').get(String(stf.staff_id || ''));
+        const nextStaff = {
+          ...stf,
+          staff_id: codeCollision ? generateNextStaffId(db) : stf.staff_id,
+        };
+        const targetStaffId = idCollision
+          ? insertRecordFromRow('staff', nextStaff, ['id'])
+          : insertRecordFromRow('staff', nextStaff, []);
+
+        for (const cid of (Array.isArray(payload.classIds) ? payload.classIds : []) as number[]) {
+          db.prepare('UPDATE classes SET class_teacher_id = ? WHERE id = ? AND class_teacher_id IS NULL').run(targetStaffId, Number(cid));
+        }
+        for (const sp of (Array.isArray(payload.staffPayments) ? payload.staffPayments : []) as Array<Record<string, unknown>>) {
+          const vCollision = db.prepare('SELECT id FROM staff_payments WHERE voucher_number = ?').get(String(sp.voucher_number || ''));
+          insertRecordFromRow(
+            'staff_payments',
+            { ...sp, staff_id: targetStaffId, voucher_number: vCollision ? generateNextStaffVoucher() : sp.voucher_number },
+            ['id']
+          );
+        }
+        for (const sa of (Array.isArray(payload.subjectAssignments) ? payload.subjectAssignments : []) as Array<Record<string, unknown>>) {
+          if (sa.subject_id && sa.class_id) {
+            db.prepare('UPDATE subject_assignments SET staff_id = ? WHERE subject_id = ? AND class_id = ?').run(
+              targetStaffId,
+              Number(sa.subject_id),
+              Number(sa.class_id)
+            );
+          }
+        }
+      } else if (entry.entity_type === 'class') {
+        const cls = (payload.schoolClass ?? {}) as Record<string, unknown>;
+        const dup = db
+          .prepare('SELECT id FROM classes WHERE LOWER(class_name) = LOWER(?) AND LOWER(stream) = LOWER(?)')
+          .get(String(cls.class_name || ''), String(cls.stream || '')) as { id: number } | undefined;
+        let restoredClassId: number;
+        if (dup) {
+          restoredClassId = dup.id;
+        } else {
+          const idCollision = db.prepare('SELECT id FROM classes WHERE id = ?').get(Number(cls.id || entry.entity_id));
+          restoredClassId = idCollision
+            ? insertRecordFromRow('classes', cls, ['id'])
+            : insertRecordFromRow('classes', cls, []);
+        }
+        for (const sid of (Array.isArray(payload.studentIds) ? payload.studentIds : []) as number[]) {
+          db.prepare('UPDATE students SET class_id = ? WHERE id = ?').run(restoredClassId, Number(sid));
+        }
+        recalculateClassBalances(db, restoredClassId);
+      } else if (entry.entity_type === 'payment') {
+        const pay = (payload.payment ?? {}) as Record<string, unknown>;
+        const stuExists = db.prepare('SELECT id FROM students WHERE id = ?').get(Number(pay.student_id));
+        if (!stuExists) {
+          db.exec('ROLLBACK');
+          res.status(409).json({ error: 'Cannot restore fee receipt before restoring its student record first.' });
+          return;
+        }
+        const recCollision = db.prepare('SELECT id FROM finance_payments WHERE receipt_number = ?').get(String(pay.receipt_number || ''));
+        const idCollision = db.prepare('SELECT id FROM finance_payments WHERE id = ?').get(Number(pay.id || entry.entity_id));
+        const cleanPay = { ...pay, receipt_number: recCollision ? generateNextReceiptNumber(db) : pay.receipt_number };
+        if (idCollision) insertRecordFromRow('finance_payments', cleanPay, ['id']);
+        else insertRecordFromRow('finance_payments', cleanPay, []);
+        recalculateStudentBalance(db, Number(pay.student_id));
+      } else if (entry.entity_type === 'expense') {
+        const exp = (payload.expense ?? {}) as Record<string, unknown>;
+        const codeCollision = db.prepare('SELECT id FROM expenses WHERE expense_code = ?').get(String(exp.expense_code || ''));
+        const idCollision = db.prepare('SELECT id FROM expenses WHERE id = ?').get(Number(exp.id || entry.entity_id));
+        const cleanExp = { ...exp, expense_code: codeCollision ? generateNextExpenseCode(db) : exp.expense_code };
+        if (idCollision) insertRecordFromRow('expenses', cleanExp, ['id']);
+        else insertRecordFromRow('expenses', cleanExp, []);
+      } else if (entry.entity_type === 'staff_payment') {
+        const sp = (payload.payment ?? {}) as Record<string, unknown>;
+        const stfExists = db.prepare('SELECT id FROM staff WHERE id = ?').get(Number(sp.staff_id));
+        if (!stfExists) {
+          db.exec('ROLLBACK');
+          res.status(409).json({ error: 'Cannot restore staff payment before restoring the staff member first.' });
+          return;
+        }
+        const vCollision = db.prepare('SELECT id FROM staff_payments WHERE voucher_number = ?').get(String(sp.voucher_number || ''));
+        const idCollision = db.prepare('SELECT id FROM staff_payments WHERE id = ?').get(Number(sp.id || entry.entity_id));
+        const cleanSp = { ...sp, voucher_number: vCollision ? generateNextStaffVoucher() : sp.voucher_number };
+        if (idCollision) insertRecordFromRow('staff_payments', cleanSp, ['id']);
+        else insertRecordFromRow('staff_payments', cleanSp, []);
+      } else if (entry.entity_type === 'academic_mark') {
+        const mark = (payload.mark ?? {}) as Record<string, unknown>;
+        const stuExists = db.prepare('SELECT id FROM students WHERE id = ?').get(Number(mark.student_id));
+        if (!stuExists) {
+          db.exec('ROLLBACK');
+          res.status(409).json({ error: 'Cannot restore marks before restoring the student first.' });
+          return;
+        }
+        db.prepare('DELETE FROM academic_marks WHERE student_id = ? AND term_year = ? AND exam_name = ?').run(
+          Number(mark.student_id),
+          String(mark.term_year || ''),
+          String(mark.exam_name || '')
+        );
+        insertRecordFromRow('academic_marks', mark, ['id']);
+      } else if (entry.entity_type === 'subject') {
+        const sub = (payload.subject ?? {}) as Record<string, unknown>;
+        const idCollision = db.prepare('SELECT id FROM subjects WHERE id = ?').get(Number(sub.id || entry.entity_id));
+        const newSubId = idCollision
+          ? insertRecordFromRow('subjects', sub, ['id'])
+          : insertRecordFromRow('subjects', sub, []);
+        for (const a of (Array.isArray(payload.assignments) ? payload.assignments : []) as Array<Record<string, unknown>>) {
+          insertRecordFromRow('subject_assignments', { ...a, subject_id: newSubId }, ['id']);
+        }
+      } else if (entry.entity_type === 'subject_assignment') {
+        const a = (payload.assignment ?? {}) as Record<string, unknown>;
+        insertRecordFromRow('subject_assignments', a, ['id']);
+      } else if (entry.entity_type === 'user') {
+        const usr = (payload.user ?? {}) as Record<string, unknown>;
+        const unameExists = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(String(usr.username || ''));
+        if (unameExists) {
+          db.exec('ROLLBACK');
+          res.status(409).json({ error: `Username "${String(usr.username)}" already exists.` });
+          return;
+        }
+        const idCollision = db.prepare('SELECT id FROM users WHERE id = ?').get(Number(usr.id || entry.entity_id));
+        if (idCollision) insertRecordFromRow('users', usr, ['id']);
+        else insertRecordFromRow('users', usr, []);
+      } else if (entry.entity_type === 'website_media') {
+        const media = (payload.media ?? {}) as Record<string, unknown>;
+        insertRecordFromRow('website_media', media, ['id']);
+      } else if (entry.entity_type === 'fee_category') {
+        const cat = (payload.category ?? {}) as Record<string, unknown>;
+        insertRecordFromRow('fee_categories', cat, ['id']);
+      } else if (entry.entity_type === 'school_term') {
+        const term = (payload.term ?? {}) as Record<string, unknown>;
+        insertRecordFromRow('school_terms', { ...term, status: 'Inactive' }, ['id']);
+      } else if (entry.entity_type === 'fee_structure') {
+        const fsRow = (payload.structure ?? {}) as Record<string, unknown>;
+        insertRecordFromRow('fee_structures', fsRow, ['id']);
+      }
+
+      db.prepare('DELETE FROM recycle_bin WHERE id = ?').run(binId);
+
+      recordActivityLog(db, {
+        user_id: req.authUser!.id || null,
+        username: req.authUser!.username,
+        user_role: req.authUser!.role,
+        action: 'RESTORE_RECYCLE_BIN',
+        module: 'users',
+        target_id: String(binId),
+        details: `Restored ${entry.entity_type}: ${entry.display_name} from Recycle Bin.`,
+        ip_address: getClientIp(req),
+      });
+      recordTransactionNotification(db, {
+        title: 'Record Restored from Recycle Bin',
+        message: `${req.authUser!.full_name} restored ${entry.display_name} (${entry.entity_type}).`,
+        category: 'Recycle Bin',
+        entity_type: entry.entity_type,
+        target_id: String(entry.entity_id),
+        actor_name: req.authUser!.full_name,
+      });
+
+      db.exec('COMMIT');
+      res.json({ ok: true, restored_type: entry.entity_type, display_name: entry.display_name });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to restore item from Recycle Bin.' });
+    }
+  });
+
+  router.delete('/recycle-bin/:id', requireAuth, requireAdminOrDirector, (req: AuthenticatedRequest, res) => {
+    if (!isRecycleBinAuthorized(req.authUser)) {
+      res.status(403).json({ error: 'Only Admin or School Director can permanently delete items.' });
+      return;
+    }
+
+    const binId = Number(req.params.id);
+    const entry = db.prepare('SELECT * FROM recycle_bin WHERE id = ?').get(binId) as
+      | {
+          id: number;
+          entity_type: RecycleBinEntityType;
+          display_name: string;
+          payload_json: string;
+        }
+      | undefined;
+
+    if (!entry) {
+      res.status(404).json({ error: 'Recycle Bin item not found.' });
+      return;
+    }
+
+    if (entry.entity_type === 'website_media') {
+      try {
+        const parsed = JSON.parse(entry.payload_json) as {
+          media?: { folder?: 'root' | 'staff' | 'students'; filename?: string; is_custom?: number };
+        };
+        const m = parsed.media;
+        if (m && Number(m.is_custom) === 1 && m.filename) {
+          const sub = m.folder === 'staff' ? 'staff' : m.folder === 'students' ? 'students' : '';
+          for (const baseRoot of [
+            path.join(UPLOADS_ROOT, 'website_media'),
+            path.resolve(process.cwd(), 'public', 'assets', 'images'),
+          ]) {
+            const target = sub
+              ? path.join(baseRoot, sub, path.basename(m.filename))
+              : path.join(baseRoot, path.basename(m.filename));
+            if (fs.existsSync(target)) {
+              try {
+                fs.unlinkSync(target);
+              } catch {
+                /* ignore */
+              }
+            }
+          }
+        }
+      } catch {
+        /* ignore */
       }
     }
 
-    db.prepare('DELETE FROM website_media WHERE id = ?').run(existing.id);
-    res.json({ ok: true, message: 'Custom gallery photo removed.' });
+    db.prepare('DELETE FROM recycle_bin WHERE id = ?').run(binId);
+    recordActivityLog(db, {
+      user_id: req.authUser!.id || null,
+      username: req.authUser!.username,
+      user_role: req.authUser!.role,
+      action: 'PURGE_RECYCLE_BIN',
+      module: 'users',
+      target_id: String(binId),
+      details: `Permanently deleted ${entry.entity_type} "${entry.display_name}" from Recycle Bin.`,
+      ip_address: getClientIp(req),
+    });
+
+    res.json({ ok: true });
   });
 
   return router;

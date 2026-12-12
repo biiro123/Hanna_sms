@@ -32,48 +32,49 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
   {
     heading: '1. System Overview & Access Roles',
     paragraphs: [
-      'HANNA SMS is the institutional School Management ERP for Hanna Islamic Primary School (P.O Box 1, Butaleja, Uganda; Motto: With Kuran We Live). It integrates 2027 Day/Boarding admissions, staff records with Royal Blue PDF ID cards, categorized UGX Bursary accounts, operational expenditures, UNEB PLE P7 grading, end-of-term 40%/60% student report cards, Live Parent & Staff Chat, and security audit logging.',
+      'HANNA SMS is the institutional School Management ERP for Hanna Islamic Primary School (P.O Box 1, Butaleja, Uganda; Motto: With Kuran We Live). It integrates 2027 Day/Boarding admissions, staff records with Royal Blue PDF ID cards (including NIN & Email), Student ID cards (with LIN, Issue Year & P.7 Validity), categorized UGX Bursary accounts, operational expenditures, Mid-Term (/40) + End-of-Term (/60) grading, Live Notifications, Admin/Director Recycle Bin recovery, Fast Offline Sync, Live Parent & Staff Chat, and security audit logging.',
     ],
     steps: [
-      'Admin / Headteacher: Full access across all modules and control over which Dashboard cards and sidebar modules each user account can view or manage.',
-      'Bursar / Accountant: Default access to Dashboard Finance totals, Students, Classes fee setup, Categorized Bursary Collection, Expenses, Staff Payments, Finance Reports, and System Guide (Admin can adjust per user).',
-      'Teacher: Default access strictly scoped to Academic Dashboard KPIs, Staff & Class directories, Student profiles (without fees or salaries), Academics, Report Cards, and Class Attendance (Finance is hidden unless explicitly enabled by Admin).',
+      'Admin / Headteacher & School Director: Full access across all modules, exclusive access to the Recycle Bin (view, restore, or purge deleted records), permission management, and school-wide transaction alerts.',
+      'Bursar / Accountant: Default access to Dashboard Finance totals, Students, Classes fee setup, Categorized Bursary Collection, Expenses, Staff Payments, Finance Reports, and System Guide (Admin/Director can adjust per user).',
+      'Teacher: Default access strictly scoped to Academic Dashboard KPIs, Staff & Class directories, Student profiles (without fees or salaries), Academics (/40 Mid-Term & /60 End-of-Term mark entry), Report Cards, and Class Attendance.',
     ],
   },
   {
-    heading: '2. Login, App Installation (PC & Phone) & Sidebar Downloads',
+    heading: '2. Login, Notifications, Fast Offline Sync & App Installation',
     paragraphs: [
-      'All internal data routes are protected by signed token authentication and per-user permission enforcement. The System Guide PDF and Offline XAMPP (.zip) archive live exclusively inside the authenticated left sidebar so the Login page remains clean.',
+      'All internal data routes are protected by signed token authentication and per-user permission enforcement. HANNA SMS works offline with instant local staff/student lookup and automatic background synchronization as soon as internet returns.',
     ],
     steps: [
-      'Login: Enter your Username and Password on the Login screen (all inputs are private; no setup credentials are exposed publicly).',
-      'Install on Computer (Windows/Mac): Open HANNA SMS in Chrome or Edge in a standalone browser window, then click Install App in the top header or Login card to add HANNA SMS to your desktop or Start Menu.',
-      'Install on Phone (Android / iPhone): On Android Chrome, tap Install App (or browser menu -> Install app / Add to Home screen). On iPhone Safari, tap Share -> Add to Home Screen.',
-      'Android / Mobile Save Buttons: All Add/Edit modal forms pin primary action buttons (Save Staff, Register Student, Record Payment) in a fixed bottom footer so Save is always reachable without scrolling past the viewport.',
-      'System Guide & Offline ZIP: After signing in, open System Guide & PDF in the left sidebar to read the guide, download the Full System Manual PDF, or download the Offline XAMPP PHP + MySQL (.zip) package.',
+      'Real-Time Transaction Notification Bell: Every admission, fee receipt, expense, staff payment, mark entry, promotion, deletion, or restore logs a live notification in the top header Bell icon with unread count and Mark-All-Read controls.',
+      'Fast Offline Mode & Auto-Sync: When offline, the browser caches staff, students, classes, subjects, and marks locally so Manage Staff and Manage Students open instantaneously without network errors. Offline edits queue locally and upload rapidly when online, or tap Sync to Server Now in the bottom-left Offline Status pill (failed items retry automatically).',
+      'Install on PC or Phone: Click Install App in the top header or Login card (Windows/Mac Chrome or Edge, Android Chrome Install App, or iPhone Safari Share -> Add to Home Screen).',
+      'Mobile Save Buttons: All Add/Edit modal forms pin primary action buttons (Save Staff, Register Student, Record Payment) in a fixed bottom footer so Save is always visible on Android phones.',
+      'System Guide & Offline ZIP: Open System Guide & PDF in the left sidebar to read the guide, download the Full System Manual PDF, or download the Offline XAMPP PHP + MySQL (.zip) package.',
     ],
   },
   {
-    heading: '3. Staff & Class Management (Blue Staff ID PDF Export)',
+    heading: '3. Staff & Class Management (Blue Staff ID PDF with NIN & Email)',
     paragraphs: [
-      'Maintain teaching and non-teaching personnel files with passport photos, qualification certificates (PDF), and Royal/Navy Blue polygon Staff ID Card PDFs (no green styling on Staff IDs), alongside classes from Baby Class through Tahfiz and P7.',
+      'Maintain teaching and non-teaching personnel files with passport photos, NIN, Email, qualification certificates (PDF), and Royal/Navy Blue polygon Staff ID Card PDFs (no green styling on Staff IDs), alongside classes from Baby Class through Tahfiz and P7.',
     ],
     steps: [
-      'Add Staff: Open Staff -> Add Staff. Staff ID generates automatically (HIPS-STF-XXX). Enter Full Name, Role, Subjects, Salary (UGX), optionally upload Passport Photo and Qualification PDF, then click Save Staff in the pinned bottom footer. A confirmation toast confirms staff registration.',
-      'Data Preservation on Updates: Editing any staff profile or updating the app preserves existing passport photos, qualification PDFs, and saved records unless explicitly replaced.',
-      'Export Blue Staff ID Cards to PDF: Click ID Card on any staff member or click Export All Staff IDs (PDF) to download the institutional Royal/Navy Blue polygon Staff ID card PDF.',
+      'Add Staff: Open Staff -> Add Staff. Staff ID generates automatically (HIPS-STF-XXX). Enter Full Name, Role, Subjects, Phone, Email, National ID (NIN), Salary (UGX), optionally upload Passport Photo and Qualification PDF, then click Save Staff in the pinned bottom footer.',
+      'Permanent Data Preservation: Editing any staff profile or updating the app preserves existing passport photos, qualification PDFs, and saved records permanently unless explicitly deleted.',
+      'Export Blue Staff ID Cards to PDF: Click ID Card on any staff member or click Export All Staff IDs (PDF) to download the institutional Royal/Navy Blue polygon Staff ID card PDF displaying Staff ID, NIN, Email, Phone, Role, and Photo.',
       'Classes & Day/Boarding Tuition: Open Classes -> Add Class or Manage Classes to set both Day Tuition Fee (UGX) and Boarding Tuition Fee (UGX) per class.',
     ],
   },
   {
-    heading: '4. Students, Negotiated Fees & Student ID Cards',
+    heading: '4. Students, LIN, P.7 ID Validity & Negotiated Fees',
     paragraphs: [
-      'Pupil profiles store automatic sequential admission numbers (HMS/YEAR/XXX), Day or Boarding Section, optional Director-negotiated custom fees, brought-forward arrears, passport photos, and Emerald Student ID Card PDF exports.',
+      'Pupil profiles store automatic sequential admission numbers (HMS/YEAR/XXX), Learner Identification Number (LIN), ID Year Issued, automatic P.7 completion validity year, Day or Boarding Section, optional Director-negotiated custom fees, brought-forward arrears, passport photos, and Emerald Student ID Card PDF exports.',
     ],
     steps: [
-      'Register Student: Open Students -> Add Student. Choose Section (Day or Boarding), Class, optional Lunch/Uniform/Admission add-ons, and optional Director-Negotiated Fee (UGX) if a parent agreed a special rate with the Director.',
+      'Register Student & LIN: Open Students -> Add Student. Enter Learner Identification Number (LIN), ID Year Issued, Section (Day or Boarding), Class, optional Lunch/Uniform/Admission add-ons, and optional Director-Negotiated Fee (UGX).',
+      'Automatic Validity up to P.7: The system automatically calculates when the pupil finishes Primary Seven (for example, a P.4 learner issued an ID in 2026 is valid up to P.7 (2029); P.5 -> +2 years; P.6 -> +1 year; P.7 -> same year) and prints "VALID UP TO P.7 (YYYY)" on both the ID preview and PDF.',
       'Zero Minimum Pay & Saved Confirmation: There is no minimum initial payment requirement on admissions or receipts. Saving shows an instant confirmation banner ("Student ... registered successfully").',
-      'Export Student IDs to PDF: Click ID Card on any pupil row or Export Student IDs (PDF) to download printable Emerald Student ID cards.',
+      'Export Student IDs to PDF: Click ID Card on any pupil row or Export Student IDs (PDF) to download printable Emerald Student ID cards showing Adm No., LIN, Class, Issue Year, and Valid up to P.7.',
     ],
   },
   {
@@ -84,8 +85,8 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
     steps: [
       '2027 Day Section Tuition: Nursery 100,000; P.1-P.3 120,000; P.4-P.6 150,000; P.7 180,000; Lunch Fee 80,000; Uniform Fee 50,000; Registration/Admission Fee 20,000. Zero school requirements, exam fees, test fees, or development fees.',
       '2027 Boarding Section Tuition: Nursery to P.6 400,000; Tahfiz 400,000; P.7 450,000. Zero development fees.',
-      'Separate Bursary Revenue Accounts: Every payment is categorized into its dedicated account: Tuition Fees (School Tuition Account), Registration / Admission Fee (Admissions & Registration Account - UGX 20,000), Lunch Fee (School Feeding Account), Uniform Fee (School Uniform Account), Tests & Exams (Assessment & Exams Account), or Other School Income (General Bursary Account).',
-      'Dashboard & Bursary Totals: The Bursary Panel and Admin/Bursar Dashboard track per-account totals, Expected Money From Fees across active pupils, Outstanding Balances, and the Grand Total Revenues Collected across all accounts.',
+      'Separate Bursary Revenue Accounts: Every payment is categorized into its dedicated account: Tuition Fees (School Fees Account), Registration / Admission Fee (Registration & Admission Account - UGX 20,000), Lunch Fee (Lunch & Feeding Account), Uniform Fee (Uniforms Account), Tests & Exams (Tests & Examinations Account), or Other School Income (Other Bursary Income Account).',
+      'Dashboard & Bursary Totals: The Bursary Panel and Admin/Director/Bursar Dashboard track per-account totals, Expected Money From Fees across active pupils, Outstanding Balances, and the Grand Total Revenues Collected across all accounts.',
       'Promotion & Next-Term Fee Rollovers: Promoting a pupil carries any unpaid balance forward onto the new class tuition. Running Advance All Students to Next Term under Finance -> Academic Year and Terms snapshots unpaid balances into Brought-Forward Arrears and adds the new term tuition automatically.',
     ],
   },
@@ -100,22 +101,23 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
     ],
   },
   {
-    heading: '7. Academics, UNEB P7 Grading & Class Promotion',
+    heading: '7. Academics: Mid-Term (/40), End-of-Term (/60) & UNEB P7 Grading',
     paragraphs: [
-      'Automates Ugandan UNEB PLE 9-point grading (D1=1 through F9=9), Aggregates (4-36), and Divisions (Division 1-4 and U).',
+      'Marks are entered dynamically by phase and stay safely saved permanently on the server without overwriting one another. Mid-Term marks are graded out of 40 and preserved throughout the term until End-of-Term marks (/60) are added before generating Report Cards.',
     ],
     steps: [
-      'Subjects & Marks: Open Academics -> Enter Marks, pick a pupil, and enter English, Mathematics, Science, and SST scores (0-100). Grades, Aggregate, and Division calculate automatically.',
+      'Mid-Term Mark Entry (/40): Open Academics -> Enter Marks, select phase "Mid-Term (/40)", pick a pupil, term, and exam, then enter English, Mathematics, Science, and SST scores out of 40. Saved Mid-Term marks stay stored and display "Mid (/40) Saved · Awaiting EOT (/60)".',
+      'End-of-Term Mark Entry (/60): At the end of the term, select the same pupil and term and choose "End-of-Term (/60)". Existing Mid-Term (/40) scores remain untouched and combine automatically with End-of-Term (/60) into a 100% total for UNEB PLE Grades (D1-F9), Aggregate (4-36), and Division.',
       'Promote Students & Carry Balances Forward: Open Academics -> Promote Students, pick the current class, tick pupils to promote, select the target class, and click Promote Selected. Any unpaid balance is preserved and added onto the new class tuition balance.',
     ],
   },
   {
     heading: '8. End-of-Term Report Cards (40% Mid + 60% End)',
     paragraphs: [
-      'Generates official printable and downloadable PDF End-of-Term Report Cards combining Mid-Term (40%) and End-of-Term (60%) marks with student passport photos and official comments.',
+      'Generates official printable and downloadable PDF End-of-Term Report Cards automatically combining saved Mid-Term (/40) and End-of-Term (/60) marks with student passport photos and official comments.',
     ],
     steps: [
-      'Open Academics -> Report Cards (40/60), choose Student and Term (e.g. Term 1 2027), enter Mid-Term (/40) and End-Term (/60) scores, add comments, click Save Report Card, and Print or Export PDF.',
+      'Readiness Check & Printing: Open Academics -> Report Cards (40/60), choose Student and Term. A readiness banner confirms whether Mid-Term (/40) marks are still awaiting End-of-Term (/60) marks or if both are combined and ready for PDF Report Card export.',
       'UNEB Grading (D1-F9), Aggregates, and Divisions apply automatically for P6 and P7; lower classes display totals and averages.',
     ],
   },
@@ -139,23 +141,24 @@ export const SYSTEM_MANUAL_SECTIONS: ManualSection[] = [
     ],
   },
   {
-    heading: '11. User Accounts, Custom Permissions & Audit Logs (Admin Only)',
+    heading: '11. Recycle Bin, User Permissions & Audit Logs (Admin & Director)',
     paragraphs: [
-      'Control exactly what modules and dashboard sections each staff user can access, and audit every portal action.',
+      'Every deleted feature is safely archived instead of lost, and only the Administrator or School Director can open the Recycle Bin, inspect deleted records, restore items back into active service, or purge them permanently.',
     ],
     steps: [
-      'Assign Permissions: Open Users -> Add User or Manage Users -> Permissions to grant or restrict Finance, Academics, Attendance, or Reports per user.',
-      'Audit Logs: Open Users -> Audit Logs to filter and export CSV trails of logins, receipts, promotions, term rollovers, and profile changes.',
+      'Easy Safe Deletion: Authorized deletions across Students, Staff, Classes, Fee Receipts, Expenses, Staff Payments, Academic Marks, Subjects, Users, Finance Setup, and Website Media show a quick in-app confirmation modal and move the record cleanly to the Recycle Bin.',
+      'Recycle Bin Restore (Admin & Director Only): Open Users -> Recycle Bin in the left sidebar. Filter by category or search, click Restore to reinstate any accidentally deleted record (including re-syncing student fee balances), or click Permanent Delete to purge forever.',
+      'Assign Permissions & Audit Logs: Open Users -> Add User or Manage Users -> Permissions to grant or restrict modules for Teacher, Bursar, Director, or Admin logins, and view Audit Logs for full accountability.',
     ],
   },
   {
-    heading: '12. Public School Website, Image Folders & Online Admissions',
+    heading: '12. Public School Website, Image Manager & Online Admissions',
     paragraphs: [
       'Visitors arrive at the colorful public website (Home, About, Portfolio, Gallery, Contact, and Online Admission) with a persistent top-right Login button, the 2027 official fees flyer in Gallery & About, and real-time Parent & Staff Live Chat.',
     ],
     steps: [
-      'Where to Replace School Images: Open public/assets/images (campus photos bg1.jpg, bg2.jpg, g1.jpg, g2.jpg, hanna.jpg, logo.png, mosque.svg, play.jpg, post.svg, pup.jpg, pupils.jpg), plus subfolders public/assets/images/staff and public/assets/images/students. Uploaded flyers reside in public/assets/aistudio, and the offline bundle copies live in xampp_php/assets/images.',
-      'Online Admission (No Minimum Payment): Parents select Day or Boarding, Class, and optional add-ons, upload a passport photo, and enter any amount (including UGX 0 to defer payment or full/partial tuition). The pupil is registered automatically, Bursary accounts are credited immediately when paid, and a printable/PDF Official Receipt is issued right away.',
+      'Live Website Images Manager: Admin and Director users can open Users -> Website Images in the sidebar to replace any existing image or upload new Gallery photos live from computer or phone. Bundled image files reside in public/assets/images (plus staff/ and students/ subfolders).',
+      'Online Admission (Optional LIN & No Minimum Payment): Parents select Day or Boarding, Class, optional LIN, and optional add-ons, upload a passport photo, and enter any amount (including UGX 0 to defer payment or full/partial tuition). The pupil is registered automatically and an Official Receipt is issued immediately when paid.',
     ],
   },
 ];

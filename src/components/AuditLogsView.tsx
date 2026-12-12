@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckSquare, Download, KeyRound, Plus, Search, Shield, SlidersHorizontal } from 'lucide-react';
+import { CheckSquare, Download, KeyRound, Plus, Search, Shield, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import {
   ALL_PERMISSION_KEYS,
   getDefaultPermissionsForRole,
+  isAdminOrDirector,
   normalizePermissions,
   PERMISSION_METADATA,
   type ActivityLog,
   type AuthUser,
   type PermissionKey,
   type PermissionMeta,
+  type StaffMember,
   type UserRole,
 } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
@@ -19,6 +21,7 @@ interface PortalUserRow extends AuthUser {
 }
 
 interface AuditLogsViewProps {
+  currentUser?: AuthUser;
   initialTab?: 'logs' | 'users';
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
@@ -33,6 +36,7 @@ const PERMISSION_CATEGORIES: PermissionMeta['category'][] = [
 ];
 
 export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
+  currentUser,
   initialTab = 'users',
   openCreateOnMount = false,
   onConsumeQuickAction,
@@ -48,6 +52,9 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   const [moduleFilter, setModuleFilter] = useState('');
 
   // Create User Modal
+  const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const [selectedStaffId, setSelectedStaffId] = useState('');
+  const [usernameTouched, setUsernameTouched] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
@@ -70,6 +77,10 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   const [resetTarget, setResetTarget] = useState<PortalUserRow | null>(null);
   const [newPassword, setNewPassword] = useState('');
 
+  // Delete / Archive User Modal
+  const [deleteTarget, setDeleteTarget] = useState<PortalUserRow | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
@@ -77,12 +88,14 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       if (search.trim()) params.set('search', search.trim());
       if (moduleFilter) params.set('module', moduleFilter);
 
-      const [logsRes, usersRes] = await Promise.all([
+      const [logsRes, usersRes, staffRes] = await Promise.all([
         apiFetch<{ logs: ActivityLog[] }>(`/api/logs?${params.toString()}`),
         apiFetch<{ users: PortalUserRow[] }>('/api/users'),
+        apiFetch<{ staff: StaffMember[] }>('/api/staff').catch(() => ({ staff: [] as StaffMember[] })),
       ]);
       setLogs(logsRes.logs);
       setUsers(usersRes.users);
+      setStaffList(staffRes.staff.filter((s) => s.status === 'Active'));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load audit & user records.');
@@ -91,6 +104,18 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     }
   }, [search, moduleFilter]);
 
+  const resetCreateForm = useCallback(() => {
+    setFormError(null);
+    setSelectedStaffId('');
+    setUsername('');
+    setUsernameTouched(false);
+    setFullName('');
+    setAssignedClass('');
+    setPassword('');
+    setRole('teacher');
+    setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
+  }, []);
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
@@ -98,20 +123,66 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   useEffect(() => {
     if (openCreateOnMount) {
       setActiveTab('users');
-      setFormError(null);
-      setRole('teacher');
-      setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
+      resetCreateForm();
       setModalOpen(true);
       onConsumeQuickAction?.();
     }
-  }, [openCreateOnMount, onConsumeQuickAction]);
+  }, [openCreateOnMount, onConsumeQuickAction, resetCreateForm]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
+  const buildSuggestedUsername = (staffName: string, staffCode: string): string => {
+    const tokens = staffName
+      .toLowerCase()
+      .replace(/\b(mr|mrs|ms|miss|dr|prof|sheikh|hajji|hajjat|ustadh|tr)\.?\b/g, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    let candidate =
+      tokens.length >= 2
+        ? `${tokens[0][0]}.${tokens[tokens.length - 1]}`
+        : tokens[0] || staffCode.toLowerCase().replace(/[^a-z0-9._-]/g, '');
+    if (candidate.length < 3) {
+      candidate = staffCode.toLowerCase().replace(/[^a-z0-9._-]/g, '') || `${candidate}_user`;
+    }
+    candidate = candidate.slice(0, 28);
+    const existingNames = new Set(users.map((u) => u.username.toLowerCase()));
+    if (!existingNames.has(candidate)) return candidate;
+    let suffix = 2;
+    while (existingNames.has(`${candidate}${suffix}`)) suffix += 1;
+    return `${candidate}${suffix}`.slice(0, 32);
+  };
+
+  const handleSelectStaff = (staffIdStr: string) => {
+    setSelectedStaffId(staffIdStr);
+    if (!staffIdStr || staffIdStr === '__custom__') {
+      if (staffIdStr === '') {
+        setFullName('');
+      }
+      return;
+    }
+    const chosen = staffList.find((s) => String(s.id) === staffIdStr);
+    if (!chosen) return;
+    setFullName(chosen.full_name);
+    setAssignedClass(chosen.assigned_class_subjects || '');
+    const mappedRole: UserRole =
+      chosen.role === 'Bursar'
+        ? 'bursar'
+        : chosen.role === 'Administrator'
+          ? 'admin'
+          : 'teacher';
+    setRole(mappedRole);
+    setSelectedPermissions(getDefaultPermissionsForRole(mappedRole));
+    if (!usernameTouched || !username.trim()) {
+      setUsername(buildSuggestedUsername(chosen.full_name, chosen.staff_id));
+    }
+  };
+
   const togglePermInList = (list: PermissionKey[], key: PermissionKey, targetRole: UserRole): PermissionKey[] => {
-    if (targetRole === 'admin' && key === 'users') return list;
+    if ((targetRole === 'admin' || targetRole === 'director') && key === 'users') return list;
     return list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
   };
 
@@ -132,12 +203,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         }),
       });
       setModalOpen(false);
-      setUsername('');
-      setFullName('');
-      setAssignedClass('');
-      setPassword('');
-      setRole('teacher');
-      setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
+      resetCreateForm();
       await loadData();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create portal account.');
@@ -211,6 +277,20 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     }
   };
 
+  const handleDeleteUser = async () => {
+    if (!deleteTarget) return;
+    setDeletingUser(true);
+    try {
+      await apiFetch(`/api/users/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to move portal account to Recycle Bin.');
+    } finally {
+      setDeletingUser(false);
+    }
+  };
+
   const exportLogsCsv = () => {
     const header = 'Timestamp,Username,Role,Module,Action,Target,Details,IP';
     const lines = logs.map(
@@ -253,9 +333,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                setFormError(null);
-                setRole('teacher');
-                setSelectedPermissions(getDefaultPermissionsForRole('teacher'));
+                resetCreateForm();
                 setModalOpen(true);
               }}
               className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
@@ -449,6 +527,18 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                             <Shield className="w-3.5 h-3.5" />
                             <span>{u.status === 'Active' ? 'Deactivate' : 'Activate'}</span>
                           </button>
+                          {isAdminOrDirector(currentUser) && (
+                            <button
+                              type="button"
+                              disabled={currentUser?.id === u.id}
+                              onClick={() => setDeleteTarget(u)}
+                              title={currentUser?.id === u.id ? 'Cannot delete your active login' : 'Move account to Recycle Bin'}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -491,6 +581,33 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
+          <div>
+            <label htmlFor="create-user-staff-select" className="block text-xs font-medium text-slate-700 mb-1">
+              Staff Member (Fetched from Staff Directory)
+            </label>
+            <select
+              id="create-user-staff-select"
+              required
+              value={selectedStaffId}
+              onChange={(e) => handleSelectStaff(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+            >
+              <option value="">-- Select Staff Member --</option>
+              {staffList.map((st) => {
+                const alreadyHasLogin = users.some(
+                  (u) => u.full_name.trim().toLowerCase() === st.full_name.trim().toLowerCase()
+                );
+                return (
+                  <option key={st.id} value={st.id}>
+                    {st.full_name} — {st.staff_id} · {st.role}
+                    {alreadyHasLogin ? ' (Has Login)' : ''}
+                  </option>
+                );
+              })}
+              <option value="__custom__">+ Enter Custom Name Manually</option>
+            </select>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Username</label>
@@ -498,20 +615,32 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 type="text"
                 required
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsernameTouched(true);
+                  setUsername(e.target.value);
+                }}
                 placeholder="e.g. p.okello"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Full Name {selectedStaffId !== '__custom__' ? '(From Staff Table)' : ''}
+              </label>
               <input
                 type="text"
                 required
+                readOnly={selectedStaffId !== '__custom__'}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Mr. Okello Patrick"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+                placeholder={
+                  selectedStaffId === '__custom__'
+                    ? 'e.g. Mr. Okello Patrick'
+                    : 'Auto-filled when staff member is selected'
+                }
+                className={`w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none ${
+                  selectedStaffId !== '__custom__' ? 'bg-slate-50 text-slate-800' : 'bg-white'
+                }`}
               />
             </div>
           </div>
@@ -530,6 +659,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               >
                 <option value="teacher">Teacher (Academics &amp; Students)</option>
                 <option value="bursar">Bursar (Finance &amp; Expenses)</option>
+                <option value="director">Director (Full Oversight + Recycle Bin)</option>
                 <option value="admin">Admin / Headteacher (Full Access)</option>
               </select>
             </div>
@@ -598,7 +728,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     </p>
                     {items.map((perm) => {
                       const checked = selectedPermissions.includes(perm.key);
-                      const locked = role === 'admin' && perm.key === 'users';
+                      const locked = (role === 'admin' || role === 'director') && perm.key === 'users';
                       return (
                         <label
                           key={perm.key}
@@ -677,6 +807,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               >
                 <option value="teacher">Teacher</option>
                 <option value="bursar">Bursar</option>
+                <option value="director">Director (Full Oversight + Recycle Bin)</option>
                 <option value="admin">Admin / Headteacher</option>
               </select>
             </div>
@@ -725,7 +856,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                     </p>
                     {items.map((perm) => {
                       const checked = editPermissions.includes(perm.key);
-                      const locked = editRole === 'admin' && perm.key === 'users';
+                      const locked = (editRole === 'admin' || editRole === 'director') && perm.key === 'users';
                       return (
                         <label
                           key={perm.key}
@@ -801,6 +932,42 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             />
           </div>
         </form>
+      </Modal>
+
+      {/* Delete User Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Move Staff Account to Recycle Bin?"
+        subtitle={
+          deleteTarget
+            ? `${deleteTarget.full_name} (${deleteTarget.username} · ${deleteTarget.role.toUpperCase()})`
+            : undefined
+        }
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deletingUser}
+              onClick={() => void handleDeleteUser()}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+            >
+              {deletingUser ? 'Archiving...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          This staff portal login will be archived in the <strong>Recycle Bin</strong>. Only the Admin or Director can
+          restore or permanently remove it later.
+        </p>
       </Modal>
     </div>
   );

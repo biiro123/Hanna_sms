@@ -153,6 +153,7 @@ export function attachChatWebSocketServer(httpServer: http.Server): WebSocketSer
 
     const roleLabelMap: Record<UserRole, string> = {
       admin: 'Headteacher / Admin',
+      director: 'School Director',
       bursar: 'School Bursar',
       teacher: 'Class Teacher',
     };

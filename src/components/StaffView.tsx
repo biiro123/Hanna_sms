@@ -16,7 +16,7 @@ import {
 import { apiFetch, apiFetchBlob } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
 import { downloadStaffIdCardPdf } from '../shared/idCardPdf.ts';
-import { hasPermission, type AuthUser, type StaffMember } from '../shared/types.ts';
+import { hasPermission, isAdminOrDirector, type AuthUser, type StaffMember } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -103,6 +103,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
 
   const [staffId, setStaffId] = useState('');
+  const [nin, setNin] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<StaffMember['role']>('Teacher');
   const [assignedSubjects, setAssignedSubjects] = useState('');
@@ -123,7 +124,11 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [idCardStaff, setIdCardStaff] = useState<StaffMember | null>(null);
   const [exportingIdPdf, setExportingIdPdf] = useState(false);
 
-  const isAdmin = user.role === 'admin';
+  // Delete Confirmation Modal
+  const [deleteTarget, setDeleteTarget] = useState<StaffMember | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const isAdmin = isAdminOrDirector(user);
   const showSalary =
     hasPermission(user, 'staff_payments') || hasPermission(user, 'finance') || hasPermission(user, 'dashboard_finance');
 
@@ -183,6 +188,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
       return m ? Math.max(max, Number(m[1])) : max;
     }, staff.length);
     setStaffId(`STF-${String(maxNum + 1).padStart(3, '0')}`);
+    setNin('');
     setFullName('');
     setRole('Teacher');
     setAssignedSubjects('');
@@ -213,6 +219,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const openEdit = (st: StaffMember) => {
     setEditing(st);
     setStaffId(st.staff_id);
+    setNin(st.nin || '');
     setFullName(st.full_name);
     setRole(st.role);
     setAssignedSubjects(st.assigned_class_subjects);
@@ -276,6 +283,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
       const trimmedEmail = email.trim();
       const payload = {
         staff_id: staffId.trim(),
+        nin: nin.trim(),
         full_name: fullName.trim(),
         role,
         assigned_class_subjects: assignedSubjects.trim(),
@@ -294,12 +302,13 @@ export const StaffView: React.FC<StaffViewProps> = ({
         });
         setSuccessMsg(`Staff member ${fullName.trim()} (${staffId.trim()}) has been updated successfully.`);
       } else {
-        const res = await apiFetch<{ staff: StaffMember }>('/api/staff', {
+        const res = await apiFetch<{ staff?: StaffMember; staffMember?: StaffMember }>('/api/staff', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        const saved = res.staffMember ?? res.staff;
         setSuccessMsg(
-          `Staff member ${res.staff.full_name} (${res.staff.staff_id}) has been registered successfully.`
+          `Staff member ${saved?.full_name || fullName.trim()} (${saved?.staff_id || staffId.trim()}) has been registered successfully.`
         );
       }
       setModalOpen(false);
@@ -311,13 +320,20 @@ export const StaffView: React.FC<StaffViewProps> = ({
     }
   };
 
-  const handleDelete = async (st: StaffMember) => {
-    if (!window.confirm(`Remove staff member ${st.full_name} (${st.staff_id})?`)) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
     try {
-      await apiFetch(`/api/staff/${st.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/staff/${deleteTarget.id}`, { method: 'DELETE' });
+      setSuccessMsg(`Moved ${deleteTarget.full_name} (${deleteTarget.staff_id}) to the Recycle Bin.`);
+      setDeleteTarget(null);
       await loadStaff();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove staff member.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -527,7 +543,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => void handleDelete(st)}
+                                onClick={() => setDeleteTarget(st)}
                                 className="inline-flex items-center gap-1 rounded-md bg-red-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-600 transition-colors cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -655,7 +671,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Staff Code *</label>
               <input
@@ -664,6 +680,16 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 value={staffId}
                 onChange={(e) => setStaffId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">National ID (NIN)</label>
+              <input
+                type="text"
+                value={nin}
+                onChange={(e) => setNin(e.target.value)}
+                placeholder="e.g. CM910421034KLF"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono uppercase focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
@@ -728,7 +754,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Email Address (Optional)</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Official Email Address (for ID Card)</label>
               <input
                 type="email"
                 value={email}
@@ -795,14 +821,17 @@ export const StaffView: React.FC<StaffViewProps> = ({
                   <p className="font-semibold text-blue-700">{viewingStaff.qualification || 'Not specified'}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Contact</p>
+                  <p className="text-xs text-slate-500">Contact &amp; National ID</p>
                   <p className="font-mono text-xs text-slate-800">{viewingStaff.phone_number}</p>
-                  <p className="text-xs text-slate-600">{viewingStaff.email}</p>
+                  <p className="text-xs text-slate-600">{viewingStaff.email || 'No email recorded'}</p>
+                  <p className="font-mono text-xs text-slate-700 mt-0.5">
+                    NIN: {viewingStaff.nin?.trim() || 'Not provided'}
+                  </p>
                 </div>
                 {showSalary && (
                   <div>
                     <p className="text-xs text-slate-500">Monthly Salary</p>
-                    <p className="font-mono font-bold text-emerald-700 tabular-nums">
+                    <p className="font-mono font-bold text-slate-900 tabular-nums">
                       {formatUgx(viewingStaff.monthly_salary)}
                     </p>
                   </div>
@@ -950,10 +979,13 @@ export const StaffView: React.FC<StaffViewProps> = ({
                     {idCardStaff.full_name}
                   </p>
                   <p className="font-semibold text-[#1E3A8A] uppercase pt-0.5">{idCardStaff.role}</p>
-                  <p className="text-slate-700 text-[11px]">
-                    {idCardStaff.qualification || idCardStaff.assigned_class_subjects || 'School Personnel'}
+                  <p className="font-mono text-[11px] text-slate-800">
+                    NIN: <span className="font-semibold">{idCardStaff.nin?.trim() || 'Not Provided'}</span>
                   </p>
                   <p className="font-mono text-slate-600 text-[11px]">{idCardStaff.phone_number}</p>
+                  <p className="text-[11px] text-[#1E3A8A] truncate" title={idCardStaff.email || 'N/A'}>
+                    {idCardStaff.email || 'No Email'}
+                  </p>
                   <p className="text-[10px] font-semibold uppercase text-[#0B63CE] pt-0.5">
                     Status: {idCardStaff.status}
                   </p>
@@ -966,6 +998,43 @@ export const StaffView: React.FC<StaffViewProps> = ({
               </div>
             </div>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Move Staff Member to Recycle Bin"
+        subtitle={deleteTarget ? `${deleteTarget.full_name} (${deleteTarget.staff_id})` : undefined}
+        maxWidthClass="max-w-md"
+        onClose={() => !deleting && setDeleteTarget(null)}
+        footer={
+          deleteTarget ? (
+            <>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? 'Removing...' : 'Move to Recycle Bin'}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        {deleteTarget && (
+          <p className="text-sm text-slate-700">
+            Remove <strong>{deleteTarget.full_name}</strong> from active staff? Their record will be stored safely in the
+            Admin &amp; Director Recycle Bin and can be restored anytime.
+          </p>
         )}
       </Modal>
     </div>

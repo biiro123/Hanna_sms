@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Download, FileText, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { formatUgx } from '../shared/grading.ts';
-import type { AuthUser, Expense, SchoolTerm } from '../shared/types.ts';
+import { isAdminOrDirector, type AuthUser, type Expense, type SchoolTerm } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolReportHeader } from './SchoolReportHeader.tsx';
 
@@ -58,6 +58,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10));
   const [approvedBy, setApprovedBy] = useState(user.full_name);
   const [notes, setNotes] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const canDelete = isAdminOrDirector(user);
 
   useEffect(() => {
     setMode(initialMode);
@@ -184,13 +188,18 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     }
   };
 
-  const handleDelete = async (exp: Expense) => {
-    if (!window.confirm(`Delete expense voucher ${exp.expense_code} (${exp.title})?`)) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !canDelete) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/expenses/${exp.id}`, { method: 'DELETE' });
+      await apiFetch(`/api/expenses/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
       await loadExpenses();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete expense.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -360,14 +369,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                             >
                               <Pencil className="w-4 h-4" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(exp)}
-                              title="Delete Expense"
-                              className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(exp)}
+                                title="Move Expense to Recycle Bin"
+                                className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -628,6 +639,39 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             />
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        title="Move Expense Voucher to Recycle Bin?"
+        subtitle={
+          deleteTarget ? `${deleteTarget.expense_code} · ${deleteTarget.title} (${formatUgx(deleteTarget.amount)})` : undefined
+        }
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+            >
+              {deleting ? 'Archiving...' : 'Move to Recycle Bin'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700 leading-relaxed">
+          This expense record will be archived in the <strong>Recycle Bin</strong> where only the Admin or Director can
+          restore or permanently remove it.
+        </p>
       </Modal>
     </div>
   );

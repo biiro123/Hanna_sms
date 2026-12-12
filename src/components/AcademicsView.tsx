@@ -14,16 +14,20 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { calculatePleResults } from '../shared/grading.ts';
-import type {
-  AcademicMark,
-  SchoolClass,
-  StaffMember,
-  Student,
-  SubjectAssignment,
-  SubjectItem,
+import {
+  isAdminOrDirector,
+  type AcademicMark,
+  type AuthUser,
+  type SchoolClass,
+  type StaffMember,
+  type Student,
+  type SubjectAssignment,
+  type SubjectItem,
 } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
 import { SchoolReportHeader } from './SchoolReportHeader.tsx';
+
+type EntryPhase = 'mid_term' | 'end_term' | 'combined';
 
 export type AcademicsMode =
   | 'add-subject'
@@ -39,16 +43,19 @@ export type AcademicsMode =
   | 'export-marks';
 
 interface AcademicsViewProps {
+  user: AuthUser;
   initialMode?: AcademicsMode;
   openCreateOnMount?: boolean;
   onConsumeQuickAction?: () => void;
 }
 
 export const AcademicsView: React.FC<AcademicsViewProps> = ({
+  user,
   initialMode = 'p7-marklist',
   openCreateOnMount = false,
   onConsumeQuickAction,
 }) => {
+  const canDelete = isAdminOrDirector(user);
   const [mode, setMode] = useState<AcademicsMode>(initialMode);
   const [marks, setMarks] = useState<AcademicMark[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
@@ -69,13 +76,22 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const [entryPhase, setEntryPhase] = useState<EntryPhase>('mid_term');
   const [studentId, setStudentId] = useState('');
   const [termYear, setTermYear] = useState('Term 1 2027');
-  const [examName, setExamName] = useState('PLE Mock 1');
-  const [englishScore, setEnglishScore] = useState('80');
-  const [mathScore, setMathScore] = useState('82');
-  const [scienceScore, setScienceScore] = useState('84');
-  const [sstScore, setSstScore] = useState('79');
+  const [examName, setExamName] = useState('Term Assessment');
+  const [englishScore, setEnglishScore] = useState('32');
+  const [mathScore, setMathScore] = useState('34');
+  const [scienceScore, setScienceScore] = useState('31');
+  const [sstScore, setSstScore] = useState('30');
+
+  // Delete confirmation modal
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'mark'; item: AcademicMark }
+    | { kind: 'subject'; item: SubjectItem }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Subject form
   const [subCode, setSubCode] = useState('');
@@ -157,19 +173,77 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     void loadData();
   }, [loadData]);
 
+  const maxScoreForPhase = entryPhase === 'mid_term' ? 40 : entryPhase === 'end_term' ? 60 : 100;
+
+  const matchedExistingMark =
+    editing ??
+    marks.find(
+      (m) =>
+        String(m.student_id) === String(studentId) &&
+        m.term_year.trim() === termYear.trim() &&
+        m.exam_name.trim().toLowerCase() === examName.trim().toLowerCase()
+    ) ??
+    null;
+
+  const applyPhaseDefaults = useCallback((record: AcademicMark | null, nextPhase: EntryPhase) => {
+    setEntryPhase(nextPhase);
+    if (nextPhase === 'mid_term') {
+      if (record && record.mid_term_saved) {
+        setEnglishScore(String(record.mid_english ?? 0));
+        setMathScore(String(record.mid_math ?? 0));
+        setScienceScore(String(record.mid_science ?? 0));
+        setSstScore(String(record.mid_sst ?? 0));
+      } else {
+        setEnglishScore(record ? '0' : '32');
+        setMathScore(record ? '0' : '34');
+        setScienceScore(record ? '0' : '31');
+        setSstScore(record ? '0' : '30');
+      }
+    } else if (nextPhase === 'end_term') {
+      if (record && record.end_term_saved) {
+        setEnglishScore(String(record.end_english ?? 0));
+        setMathScore(String(record.end_math ?? 0));
+        setScienceScore(String(record.end_science ?? 0));
+        setSstScore(String(record.end_sst ?? 0));
+      } else {
+        setEnglishScore(record ? '0' : '48');
+        setMathScore(record ? '0' : '50');
+        setScienceScore(record ? '0' : '46');
+        setSstScore(record ? '0' : '45');
+      }
+    } else if (record) {
+      setEnglishScore(String(record.english_score));
+      setMathScore(String(record.math_score));
+      setScienceScore(String(record.science_score));
+      setSstScore(String(record.sst_score));
+    } else {
+      setEnglishScore('80');
+      setMathScore('82');
+      setScienceScore('84');
+      setSstScore('79');
+    }
+  }, []);
+
   const openCreateModal = useCallback(() => {
     setEditing(null);
     const p7Student = students.find((s) => s.class_label.startsWith('P7')) ?? students[0];
-    setStudentId(p7Student ? String(p7Student.id) : '');
+    const sid = p7Student ? String(p7Student.id) : '';
+    const defaultExam = p7Student?.class_label.startsWith('P7') ? 'PLE Mock 1' : 'Term Assessment';
+    setStudentId(sid);
     setTermYear('Term 1 2027');
-    setExamName(p7Student?.class_label.startsWith('P7') ? 'PLE Mock 1' : 'Mid-Term Exam');
-    setEnglishScore('82');
-    setMathScore('85');
-    setScienceScore('80');
-    setSstScore('78');
+    setExamName(defaultExam);
+    const existing =
+      marks.find(
+        (m) =>
+          String(m.student_id) === sid &&
+          m.term_year.trim() === 'Term 1 2027' &&
+          m.exam_name.trim().toLowerCase() === defaultExam.toLowerCase()
+      ) ?? null;
+    const defaultPhase: EntryPhase = existing?.mid_term_saved && !existing?.end_term_saved ? 'end_term' : 'mid_term';
+    applyPhaseDefaults(existing, defaultPhase);
     setFormError(null);
     setModalOpen(true);
-  }, [students]);
+  }, [students, marks, applyPhaseDefaults]);
 
   useEffect(() => {
     if (openCreateOnMount && students.length > 0) {
@@ -183,10 +257,8 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     setStudentId(String(m.student_id));
     setTermYear(m.term_year);
     setExamName(m.exam_name);
-    setEnglishScore(String(m.english_score));
-    setMathScore(String(m.math_score));
-    setScienceScore(String(m.science_score));
-    setSstScore(String(m.sst_score));
+    const preferredPhase: EntryPhase = m.mid_term_saved && !m.end_term_saved ? 'end_term' : m.mid_term_saved ? 'mid_term' : 'combined';
+    applyPhaseDefaults(m, preferredPhase);
     setFormError(null);
     setModalOpen(true);
   };
@@ -195,12 +267,18 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     e.preventDefault();
     setFormError(null);
     setSuccessMsg(null);
+    const vals = [Number(englishScore), Number(mathScore), Number(scienceScore), Number(sstScore)];
+    if (vals.some((v) => Number.isNaN(v) || v < 0 || v > maxScoreForPhase)) {
+      setFormError(`All scores must be between 0 and ${maxScoreForPhase} for ${entryPhase === 'mid_term' ? 'Mid-Term (/40)' : entryPhase === 'end_term' ? 'End-of-Term (/60)' : 'Combined (/100)'}.`);
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
         student_id: Number(studentId),
         term_year: termYear,
         exam_name: examName,
+        entry_phase: entryPhase,
         english_score: Number(englishScore),
         math_score: Number(mathScore),
         science_score: Number(scienceScore),
@@ -211,13 +289,25 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        setSuccessMsg('Exam marks updated successfully.');
+        setSuccessMsg(
+          entryPhase === 'mid_term'
+            ? 'Mid-Term marks (/40) updated and saved safely while awaiting End-of-Term (/60).'
+            : entryPhase === 'end_term'
+              ? 'End-of-Term marks (/60) updated and combined with Mid-Term marks for Report Cards.'
+              : 'Combined exam marks updated successfully.'
+        );
       } else {
         await apiFetch('/api/academics', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setSuccessMsg('Exam marks saved successfully.');
+        setSuccessMsg(
+          entryPhase === 'mid_term'
+            ? 'Mid-Term marks (/40) saved permanently! They will stay preserved until End-of-Term (/60) marks are entered.'
+            : entryPhase === 'end_term'
+              ? 'End-of-Term marks (/60) saved and combined with Mid-Term marks for Report Card generation.'
+              : 'Combined exam marks saved successfully.'
+        );
       }
       setModalOpen(false);
       await loadData();
@@ -225,16 +315,6 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
       setFormError(err instanceof Error ? err.message : 'Failed to save marks.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleDeleteMark = async (m: AcademicMark) => {
-    if (!window.confirm(`Remove ${m.exam_name} marks for ${m.student_name}?`)) return;
-    try {
-      await apiFetch(`/api/academics/${m.id}`, { method: 'DELETE' });
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete marks.');
     }
   };
 
@@ -257,13 +337,27 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     }
   };
 
-  const handleDeleteSubject = async (id: number) => {
-    if (!window.confirm('Delete this subject?')) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
     try {
-      await apiFetch(`/api/academics/subjects/${id}`, { method: 'DELETE' });
+      if (deleteTarget.kind === 'mark') {
+        await apiFetch(`/api/academics/${deleteTarget.item.id}`, { method: 'DELETE' });
+        setSuccessMsg(
+          `Moved ${deleteTarget.item.exam_name} marks for ${deleteTarget.item.student_name} to the Recycle Bin.`
+        );
+      } else {
+        await apiFetch(`/api/academics/subjects/${deleteTarget.item.id}`, { method: 'DELETE' });
+        setSuccessMsg(`Moved subject "${deleteTarget.item.name}" to the Recycle Bin.`);
+      }
+      setDeleteTarget(null);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete subject.');
+      setError(err instanceof Error ? err.message : 'Failed to remove record.');
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -384,11 +478,42 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const combinedEngPreview =
+    entryPhase === 'mid_term'
+      ? (Number(englishScore) || 0) + Number(matchedExistingMark?.end_english ?? 0)
+      : entryPhase === 'end_term'
+        ? Number(matchedExistingMark?.mid_english ?? 0) + (Number(englishScore) || 0)
+        : Number(englishScore) || 0;
+  const combinedMathPreview =
+    entryPhase === 'mid_term'
+      ? (Number(mathScore) || 0) + Number(matchedExistingMark?.end_math ?? 0)
+      : entryPhase === 'end_term'
+        ? Number(matchedExistingMark?.mid_math ?? 0) + (Number(mathScore) || 0)
+        : Number(mathScore) || 0;
+  const combinedSciPreview =
+    entryPhase === 'mid_term'
+      ? (Number(scienceScore) || 0) + Number(matchedExistingMark?.end_science ?? 0)
+      : entryPhase === 'end_term'
+        ? Number(matchedExistingMark?.mid_science ?? 0) + (Number(scienceScore) || 0)
+        : Number(scienceScore) || 0;
+  const combinedSstPreview =
+    entryPhase === 'mid_term'
+      ? (Number(sstScore) || 0) + Number(matchedExistingMark?.end_sst ?? 0)
+      : entryPhase === 'end_term'
+        ? Number(matchedExistingMark?.mid_sst ?? 0) + (Number(sstScore) || 0)
+        : Number(sstScore) || 0;
+
+  const phaseEnteredSubtotal =
+    (Number(englishScore) || 0) +
+    (Number(mathScore) || 0) +
+    (Number(scienceScore) || 0) +
+    (Number(sstScore) || 0);
+
   const livePreview = calculatePleResults(
-    Number(englishScore) || 0,
-    Number(mathScore) || 0,
-    Number(scienceScore) || 0,
-    Number(sstScore) || 0
+    combinedEngPreview,
+    combinedMathPreview,
+    combinedSciPreview,
+    combinedSstPreview
   );
 
   const divCounts = {
@@ -571,14 +696,16 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
                       <td className="py-3 px-4 text-xs text-slate-600">{sub.is_ple_core ? 'Yes (UNEB)' : 'Elective'}</td>
                       <td className="py-3 px-4 text-xs font-semibold text-emerald-700">{sub.status}</td>
                       <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteSubject(sub.id)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700 cursor-pointer"
-                          title="Delete subject"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget({ kind: 'subject', item: sub })}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                            title="Move subject to Recycle Bin"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -832,7 +959,37 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
       {/* INLINE ENTER MARKS CARD (when mode === 'enter-marks') */}
       {mode === 'enter-marks' && (
         <form onSubmit={handleSaveMark} className="no-print rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <h3 className="font-display text-base font-bold text-slate-900">Enter Student Exam Marks</h3>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Enter Student Exam Marks (Mid-Term /40 &amp; End-of-Term /60)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Enter Mid-Term marks out of 40 during the term; they stay saved safely until End-of-Term (/60) marks are entered.
+              </p>
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-1 gap-1 shrink-0">
+              {(
+                [
+                  { id: 'mid_term', label: 'Mid-Term (/40)' },
+                  { id: 'end_term', label: 'End-of-Term (/60)' },
+                  { id: 'combined', label: 'Combined (/100)' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPhaseDefaults(matchedExistingMark, p.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    entryPhase === p.id ? 'bg-[#0B63CE] text-white shadow-xs' : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {formError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
@@ -843,7 +1000,18 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
               <select
                 required
                 value={studentId}
-                onChange={(e) => setStudentId(e.target.value)}
+                onChange={(e) => {
+                  const nextSid = e.target.value;
+                  setStudentId(nextSid);
+                  const found =
+                    marks.find(
+                      (m) =>
+                        String(m.student_id) === nextSid &&
+                        m.term_year.trim() === termYear.trim() &&
+                        m.exam_name.trim().toLowerCase() === examName.trim().toLowerCase()
+                    ) ?? null;
+                  applyPhaseDefaults(found, entryPhase);
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               >
                 {students.map((s) => (
@@ -869,7 +1037,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Exam Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Assessment / Exam Name</label>
               <input
                 type="text"
                 required
@@ -880,16 +1048,34 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
           </div>
 
+          {matchedExistingMark && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Existing Record Found:</strong>{' '}
+                {matchedExistingMark.mid_term_saved
+                  ? `Mid-Term (/40) Saved (${matchedExistingMark.mid_english}/${matchedExistingMark.mid_math}/${matchedExistingMark.mid_science}/${matchedExistingMark.mid_sst})`
+                  : 'Mid-Term (/40) Pending'}{' '}
+                &middot;{' '}
+                {matchedExistingMark.end_term_saved
+                  ? `End-of-Term (/60) Saved (${matchedExistingMark.end_english}/${matchedExistingMark.end_math}/${matchedExistingMark.end_science}/${matchedExistingMark.end_sst})`
+                  : 'Waiting for End-of-Term (/60)'}
+              </span>
+              <span className="font-mono font-bold text-emerald-800">
+                Current Total: {matchedExistingMark.total_marks} / 400
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                English ({livePreview.english_grade})
+                English (/{maxScoreForPhase} · {livePreview.english_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={englishScore}
                 onChange={(e) => setEnglishScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -897,13 +1083,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Maths ({livePreview.math_grade})
+                Maths (/{maxScoreForPhase} · {livePreview.math_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={mathScore}
                 onChange={(e) => setMathScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -911,13 +1097,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Science ({livePreview.science_grade})
+                Science (/{maxScoreForPhase} · {livePreview.science_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={scienceScore}
                 onChange={(e) => setScienceScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -925,13 +1111,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                SST ({livePreview.sst_grade})
+                SST (/{maxScoreForPhase} · {livePreview.sst_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={sstScore}
                 onChange={(e) => setSstScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -940,9 +1126,21 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div className="flex flex-wrap items-center gap-6">
+            <div className="flex flex-wrap items-center gap-5">
               <div>
-                <span className="text-xs text-slate-500 mr-1.5">Total:</span>
+                <span className="text-xs text-slate-500 mr-1.5">
+                  {entryPhase === 'mid_term'
+                    ? 'Mid-Term Subtotal:'
+                    : entryPhase === 'end_term'
+                      ? 'End-of-Term Subtotal:'
+                      : 'Combined Total:'}
+                </span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {phaseEnteredSubtotal} / {maxScoreForPhase * 4}
+                </span>
+              </div>
+              <div>
+                <span className="text-xs text-slate-500 mr-1.5">Combined Total:</span>
                 <span className="font-mono font-semibold text-slate-900">{livePreview.total_marks} / 400</span>
               </div>
               <div>
@@ -959,7 +1157,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
               disabled={saving}
               className="rounded-lg bg-[#0B63CE] hover:bg-blue-700 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
             >
-              {saving ? 'Saving...' : 'Save Exam Marks'}
+              {saving
+                ? 'Saving...'
+                : entryPhase === 'mid_term'
+                  ? 'Save Mid-Term (/40)'
+                  : entryPhase === 'end_term'
+                    ? 'Save End-of-Term (/60)'
+                    : 'Save Combined Marks'}
             </button>
           </div>
         </form>
@@ -1062,23 +1266,46 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
                           <p className="font-mono text-xs text-slate-500">
                             {m.admission_number} · {m.exam_name}
                           </p>
+                          <p className="text-[11px] font-medium mt-0.5">
+                            {m.mid_term_saved && m.end_term_saved ? (
+                              <span className="text-emerald-700">Mid (/40) + EOT (/60) Complete</span>
+                            ) : m.mid_term_saved ? (
+                              <span className="text-amber-700">Mid (/40) Saved · Awaiting EOT (/60)</span>
+                            ) : m.end_term_saved ? (
+                              <span className="text-blue-700">EOT (/60) Saved · Mid Pending</span>
+                            ) : (
+                              <span className="text-slate-500">Combined Entry</span>
+                            )}
+                          </p>
                         </td>
                         <td className="py-3 px-3 text-xs text-slate-700 whitespace-nowrap">{m.class_label}</td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <span className="font-semibold text-slate-900">{m.english_score}</span>{' '}
                           <span className="text-slate-500">({m.english_grade})</span>
+                          <p className="text-[10px] text-slate-400">
+                            M:{m.mid_english ?? 0}/40 · E:{m.end_english ?? 0}/60
+                          </p>
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <span className="font-semibold text-slate-900">{m.math_score}</span>{' '}
                           <span className="text-slate-500">({m.math_grade})</span>
+                          <p className="text-[10px] text-slate-400">
+                            M:{m.mid_math ?? 0}/40 · E:{m.end_math ?? 0}/60
+                          </p>
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <span className="font-semibold text-slate-900">{m.science_score}</span>{' '}
                           <span className="text-slate-500">({m.science_grade})</span>
+                          <p className="text-[10px] text-slate-400">
+                            M:{m.mid_science ?? 0}/40 · E:{m.end_science ?? 0}/60
+                          </p>
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
                           <span className="font-semibold text-slate-900">{m.sst_score}</span>{' '}
                           <span className="text-slate-500">({m.sst_grade})</span>
+                          <p className="text-[10px] text-slate-400">
+                            M:{m.mid_sst ?? 0}/40 · E:{m.end_sst ?? 0}/60
+                          </p>
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
                           {m.total_marks}
@@ -1106,19 +1333,21 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => openEdit(m)}
-                              title="Edit Marks"
+                              title="Edit Mid-Term or End-of-Term Marks"
                               className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
                             >
                               <Pencil className="w-4 h-4" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteMark(m)}
-                              title="Delete Marks"
-                              className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget({ kind: 'mark', item: m })}
+                                title="Move Marks to Recycle Bin"
+                                className="p-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1148,7 +1377,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
       <Modal
         open={modalOpen}
         title={editing ? `Update Marks — ${editing.student_name}` : 'Enter Student Exam Marks'}
-        subtitle="Scores automatically compute UNEB 9-point grades, Aggregate, and Division."
+        subtitle="Enter Mid-Term (/40) or End-of-Term (/60) independently without overwriting saved marks."
         onClose={() => setModalOpen(false)}
         footer={
           <>
@@ -1165,7 +1394,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
               disabled={saving}
               className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
             >
-              {saving ? 'Saving...' : 'Save Exam Marks'}
+              {saving
+                ? 'Saving...'
+                : entryPhase === 'mid_term'
+                  ? 'Save Mid-Term (/40)'
+                  : entryPhase === 'end_term'
+                    ? 'Save End-of-Term (/60)'
+                    : 'Save Exam Marks'}
             </button>
           </>
         }
@@ -1175,13 +1410,48 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{formError}</div>
           )}
 
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">Assessment Entry Phase</label>
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-300 bg-slate-50 p-1">
+              {(
+                [
+                  { id: 'mid_term', label: 'Mid-Term (/40)' },
+                  { id: 'end_term', label: 'End-of-Term (/60)' },
+                  { id: 'combined', label: 'Combined (/100)' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPhaseDefaults(matchedExistingMark, p.id)}
+                  className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    entryPhase === p.id ? 'bg-[#0B63CE] text-white shadow-xs' : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {!editing && (
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Student</label>
               <select
                 required
                 value={studentId}
-                onChange={(e) => setStudentId(e.target.value)}
+                onChange={(e) => {
+                  const nextSid = e.target.value;
+                  setStudentId(nextSid);
+                  const found =
+                    marks.find(
+                      (m) =>
+                        String(m.student_id) === nextSid &&
+                        m.term_year.trim() === termYear.trim() &&
+                        m.exam_name.trim().toLowerCase() === examName.trim().toLowerCase()
+                    ) ?? null;
+                  applyPhaseDefaults(found, entryPhase);
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               >
                 <option value="" disabled>Select student</option>
@@ -1217,22 +1487,34 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
                 required
                 value={examName}
                 onChange={(e) => setExamName(e.target.value)}
-                placeholder="e.g. PLE Mock 1"
+                placeholder="e.g. Term Assessment"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
           </div>
 
+          {matchedExistingMark && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-950">
+              {matchedExistingMark.mid_term_saved
+                ? `Mid (/40) Saved: ${matchedExistingMark.mid_english}/${matchedExistingMark.mid_math}/${matchedExistingMark.mid_science}/${matchedExistingMark.mid_sst}`
+                : 'Mid (/40): Not yet entered'}{' '}
+              &middot;{' '}
+              {matchedExistingMark.end_term_saved
+                ? `EOT (/60) Saved: ${matchedExistingMark.end_english}/${matchedExistingMark.end_math}/${matchedExistingMark.end_science}/${matchedExistingMark.end_sst}`
+                : 'EOT (/60): Waiting for End-of-Term'}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                English ({livePreview.english_grade})
+                English (/{maxScoreForPhase} · {livePreview.english_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={englishScore}
                 onChange={(e) => setEnglishScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1240,13 +1522,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Maths ({livePreview.math_grade})
+                Maths (/{maxScoreForPhase} · {livePreview.math_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={mathScore}
                 onChange={(e) => setMathScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1254,13 +1536,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Science ({livePreview.science_grade})
+                Science (/{maxScoreForPhase} · {livePreview.science_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={scienceScore}
                 onChange={(e) => setScienceScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1268,13 +1550,13 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                SST ({livePreview.sst_grade})
+                SST (/{maxScoreForPhase} · {livePreview.sst_grade})
               </label>
               <input
                 type="number"
                 required
                 min={0}
-                max={100}
+                max={maxScoreForPhase}
                 value={sstScore}
                 onChange={(e) => setSstScore(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1284,7 +1566,7 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
             <div>
-              <span className="text-xs text-slate-500 mr-1.5">Total:</span>
+              <span className="text-xs text-slate-500 mr-1.5">Combined Total:</span>
               <span className="font-mono font-semibold text-slate-900 tabular-nums">{livePreview.total_marks} / 400</span>
             </div>
             <div>
@@ -1296,8 +1578,60 @@ export const AcademicsView: React.FC<AcademicsViewProps> = ({
               <span className="font-semibold text-emerald-700">{livePreview.division}</span>
             </div>
           </div>
-
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === 'mark' ? 'Move Exam Marks to Recycle Bin' : 'Move Subject to Recycle Bin'}
+        subtitle={
+          deleteTarget
+            ? deleteTarget.kind === 'mark'
+              ? `${deleteTarget.item.student_name} · ${deleteTarget.item.exam_name}`
+              : `${deleteTarget.item.name} (${deleteTarget.item.code})`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+        onClose={() => !deleting && setDeleteTarget(null)}
+        footer={
+          deleteTarget ? (
+            <>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? 'Removing...' : 'Move to Recycle Bin'}
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        {deleteTarget && (
+          <p className="text-sm text-slate-700">
+            {deleteTarget.kind === 'mark' ? (
+              <>
+                Move <strong>{deleteTarget.item.exam_name}</strong> marks for{' '}
+                <strong>{deleteTarget.item.student_name}</strong> to the Admin &amp; Director Recycle Bin? You can restore
+                them anytime.
+              </>
+            ) : (
+              <>
+                Move subject <strong>{deleteTarget.item.name}</strong> to the Admin &amp; Director Recycle Bin? You can
+                restore it anytime.
+              </>
+            )}
+          </p>
+        )}
       </Modal>
     </div>
   );

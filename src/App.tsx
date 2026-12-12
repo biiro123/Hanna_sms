@@ -12,6 +12,7 @@ import { LoginScreen } from './components/LoginScreen.tsx';
 import { OnlineChatPanel } from './components/OnlineChatPanel.tsx';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { PublicWebsite, type PublicPageId } from './components/PublicWebsite.tsx';
+import { RecycleBinView } from './components/RecycleBinView.tsx';
 import { ReportCardsView } from './components/ReportCardsView.tsx';
 import { ReportsView, type ReportType } from './components/ReportsView.tsx';
 import { StaffPaymentsView, type StaffPaymentMode } from './components/StaffPaymentsView.tsx';
@@ -19,8 +20,15 @@ import { StaffView } from './components/StaffView.tsx';
 import { StudentsView } from './components/StudentsView.tsx';
 import { SystemGuideView } from './components/SystemGuideView.tsx';
 import { WebsiteMediaView } from './components/WebsiteMediaView.tsx';
-import { apiFetch, setAuthToken } from './lib/api.ts';
-import { hasPermission, type AuthUser } from './shared/types.ts';
+import {
+  apiFetch,
+  ApiError,
+  clearAuthSession,
+  getStoredAuthSession,
+  triggerOfflineSync,
+} from './lib/api.ts';
+import { prefetchOfflineCoreData, SYNC_COMPLETED_EVENT_NAME } from './lib/offlineSync.ts';
+import { canAccessRecycleBin, hasPermission, isAdminOrDirector, type AuthUser } from './shared/types.ts';
 
 interface AuthStatus {
   initialized: boolean;
@@ -40,10 +48,11 @@ type QuickActionKind =
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredAuthSession()?.user ?? null);
   const [publicView, setPublicView] = useState<PublicPageId | 'login'>('home');
   const [activeModule, setActiveModule] = useState<SidebarPageId>('dashboard');
   const [quickAction, setQuickAction] = useState<QuickActionKind>(null);
+  const [syncRefreshNonce, setSyncRefreshNonce] = useState(0);
 
   const loadAuthStatus = useCallback(async () => {
     try {
@@ -58,13 +67,65 @@ export default function App() {
     void loadAuthStatus();
   }, [loadAuthStatus]);
 
+  // Verify stored session when online, prefetch core offline data, and auto-sync on reconnect
+  useEffect(() => {
+    const session = getStoredAuthSession();
+    if (session && typeof navigator !== 'undefined' && navigator.onLine) {
+      apiFetch<{ user: AuthUser }>('/api/auth/me')
+        .then((res) => {
+          setUser(res.user);
+          void prefetchOfflineCoreData(res.user, session.token);
+        })
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 401) {
+            clearAuthSession();
+            setUser(null);
+          }
+        });
+    }
+
+    const handleOnline = () => {
+      void triggerOfflineSync();
+    };
+    const handleSyncCompleted = () => {
+      const sess = getStoredAuthSession();
+      if (sess && typeof navigator !== 'undefined' && navigator.onLine) {
+        void prefetchOfflineCoreData(sess.user, sess.token);
+      }
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+      if (!isTyping) {
+        setSyncRefreshNonce((prev) => prev + 1);
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener(SYNC_COMPLETED_EVENT_NAME, handleSyncCompleted);
+    const intervalId = window.setInterval(() => {
+      if (navigator.onLine) {
+        void triggerOfflineSync();
+      }
+    }, 20000);
+
+    // Attempt immediate sync on boot if online
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      void triggerOfflineSync();
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener(SYNC_COMPLETED_EVENT_NAME, handleSyncCompleted);
+      window.clearInterval(intervalId);
+    };
+  }, [user?.id]);
+
   const handleLogout = async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      // Ignore if session already expired
+      // Ignore if offline or session already expired
     } finally {
-      setAuthToken(null);
+      clearAuthSession();
       setUser(null);
       setPublicView('home');
       setActiveModule('dashboard');
@@ -136,7 +197,8 @@ export default function App() {
     );
   }
 
-  const isAdmin = user.role === 'admin';
+  const isAdmin = isAdminOrDirector(user);
+  const canRecycleBin = canAccessRecycleBin(user);
   const canFinance = hasPermission(user, 'finance');
   const canExpenses = hasPermission(user, 'expenses');
   const canStaffPayments = hasPermission(user, 'staff_payments');
@@ -176,6 +238,7 @@ export default function App() {
   else if (activeModule === 'attendance-students' && !hasPermission(user, 'attendance_students'))
     safeModule = 'dashboard';
   else if (activeModule === 'users-media' && !isAdmin) safeModule = 'dashboard';
+  else if (activeModule === 'users-recycle-bin' && !canRecycleBin) safeModule = 'dashboard';
   else if (activeModule.startsWith('users-') && !canUsers) safeModule = 'dashboard';
   else if (activeModule === 'chat' && !canChat) safeModule = 'dashboard';
   else if (activeModule === 'system-guide' && !canSystemGuide) safeModule = 'dashboard';
@@ -228,6 +291,7 @@ export default function App() {
     >
       {safeModule === 'dashboard' && (
         <DashboardView
+          key={`dash-${syncRefreshNonce}`}
           user={user}
           onNavigate={handleSelectModule}
           onQuickAction={handleQuickAction}
@@ -236,6 +300,7 @@ export default function App() {
 
       {(safeModule === 'staff-add' || safeModule === 'staff-manage') && (
         <StaffView
+          key={`staff-${syncRefreshNonce}`}
           user={user}
           openCreateOnMount={quickAction === 'staff'}
           onConsumeQuickAction={() => setQuickAction(null)}
@@ -244,6 +309,7 @@ export default function App() {
 
       {(safeModule === 'classes-add' || safeModule === 'classes-manage' || safeModule === 'classes-list') && (
         <ClassesView
+          key={`classes-${syncRefreshNonce}`}
           user={user}
           initialMode={safeModule === 'classes-list' ? 'list' : 'manage'}
           openCreateOnMount={quickAction === 'class'}
@@ -253,6 +319,7 @@ export default function App() {
 
       {(safeModule === 'students-add' || safeModule === 'students-manage') && (
         <StudentsView
+          key={`students-${syncRefreshNonce}`}
           user={user}
           openCreateOnMount={quickAction === 'student'}
           onConsumeQuickAction={() => setQuickAction(null)}
@@ -270,6 +337,8 @@ export default function App() {
       {(safeModule === 'finance-collect' || safeModule === 'finance-payments' || safeModule === 'finance-debtors') &&
         canFinance && (
           <FinanceView
+            key={`finance-${syncRefreshNonce}`}
+            user={user}
             initialTab={safeModule === 'finance-debtors' ? 'balances' : 'payments'}
             openCreateOnMount={quickAction === 'payment'}
             onConsumeQuickAction={() => setQuickAction(null)}
@@ -283,6 +352,7 @@ export default function App() {
         safeModule === 'expenses-annual') &&
         canExpenses && (
           <ExpensesView
+            key={`expenses-${syncRefreshNonce}`}
             user={user}
             initialMode={
               safeModule === 'expenses-daily'
@@ -304,6 +374,8 @@ export default function App() {
 
       {safeModule in academicsModeMap && canAcademics && (
         <AcademicsView
+          key={`academics-${syncRefreshNonce}`}
+          user={user}
           initialMode={academicsModeMap[safeModule]}
           openCreateOnMount={quickAction === 'marks'}
           onConsumeQuickAction={() => setQuickAction(null)}
@@ -332,6 +404,7 @@ export default function App() {
 
       {(safeModule === 'users-add' || safeModule === 'users-manage' || safeModule === 'users-logs') && canUsers && (
         <AuditLogsView
+          currentUser={user}
           initialTab={safeModule === 'users-logs' ? 'logs' : 'users'}
           openCreateOnMount={quickAction === 'user'}
           onConsumeQuickAction={() => setQuickAction(null)}
@@ -344,6 +417,10 @@ export default function App() {
       )}
 
       {safeModule === 'users-media' && isAdmin && <WebsiteMediaView />}
+
+      {safeModule === 'users-recycle-bin' && canRecycleBin && (
+        <RecycleBinView key={`recycle-${syncRefreshNonce}`} user={user} />
+      )}
 
       {safeModule === 'chat' && canChat && <OnlineChatPanel mode="staff" user={user} />}
 

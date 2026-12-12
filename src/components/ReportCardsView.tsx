@@ -485,6 +485,26 @@ export const ReportCardsView: React.FC<ReportCardsViewProps> = ({ user }) => {
             {message.text}
           </div>
         )}
+
+        {reportData && (() => {
+          const hasMid = subjects.some((s) => (s.mid_term_score ?? 0) > 0);
+          const hasEnd = subjects.some((s) => (s.end_term_score ?? 0) > 0);
+          if (hasMid && !hasEnd) {
+            return (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                Mid-Term marks (/40) are saved safely for <strong>{reportData.student.full_name}</strong>. Waiting for End-of-Term marks (/60) before printing the final Report Card.
+              </div>
+            );
+          }
+          if (hasMid && hasEnd) {
+            return (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+                Mid-Term (/40) and End-of-Term (/60) marks are combined and ready for Report Card printing &amp; PDF export.
+              </div>
+            );
+          }
+          return null;
+        })()}
       </div>
 
       {/* Official Report Card Sheet */}

@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'bursar' | 'teacher';
+export type UserRole = 'admin' | 'director' | 'bursar' | 'teacher';
 
 export type PermissionKey =
   | 'dashboard_finance'
@@ -127,7 +127,7 @@ export const PERMISSION_METADATA: PermissionMeta[] = [
 export const ALL_PERMISSION_KEYS: PermissionKey[] = PERMISSION_METADATA.map((p) => p.key);
 
 export function getDefaultPermissionsForRole(role: UserRole): PermissionKey[] {
-  if (role === 'admin') {
+  if (role === 'admin' || role === 'director') {
     return [...ALL_PERMISSION_KEYS];
   }
   if (role === 'bursar') {
@@ -165,7 +165,7 @@ export function normalizePermissions(raw: unknown, role: UserRole): PermissionKe
   const validSet = new Set<string>(ALL_PERMISSION_KEYS);
   if (Array.isArray(raw)) {
     const filtered = raw.filter((item): item is PermissionKey => typeof item === 'string' && validSet.has(item));
-    if (role === 'admin' && !filtered.includes('users')) {
+    if ((role === 'admin' || role === 'director') && !filtered.includes('users')) {
       filtered.push('users');
     }
     return Array.from(new Set(filtered));
@@ -175,7 +175,7 @@ export function normalizePermissions(raw: unknown, role: UserRole): PermissionKe
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
         const filtered = parsed.filter((item): item is PermissionKey => typeof item === 'string' && validSet.has(item));
-        if (role === 'admin' && !filtered.includes('users')) {
+        if ((role === 'admin' || role === 'director') && !filtered.includes('users')) {
           filtered.push('users');
         }
         return Array.from(new Set(filtered));
@@ -187,9 +187,26 @@ export function normalizePermissions(raw: unknown, role: UserRole): PermissionKe
   return getDefaultPermissionsForRole(role);
 }
 
+export function isAdminOrDirector(user: Pick<AuthUser, 'role' | 'username' | 'full_name'> | null | undefined): boolean {
+  if (!user) return false;
+  const role = String(user.role || '').toLowerCase();
+  const uname = String(user.username || '').toLowerCase();
+  const fname = String(user.full_name || '').toLowerCase();
+  return (
+    role === 'admin' ||
+    role === 'director' ||
+    uname === 'director' ||
+    fname.includes('director')
+  );
+}
+
+export function canAccessRecycleBin(user: Pick<AuthUser, 'role' | 'username' | 'full_name'> | null | undefined): boolean {
+  return isAdminOrDirector(user);
+}
+
 export function hasPermission(user: AuthUser | null | undefined, key: PermissionKey): boolean {
   if (!user) return false;
-  if (user.role === 'admin' && key === 'users') return true;
+  if ((user.role === 'admin' || user.role === 'director') && key === 'users') return true;
   if (Array.isArray(user.permissions)) {
     return user.permissions.includes(key);
   }
@@ -217,6 +234,7 @@ export interface StaffMember {
   passport_photo: string | null;
   phone_number: string;
   email: string;
+  nin?: string;
   monthly_salary: number | null;
   status: 'Active' | 'Inactive';
   created_at: string;
@@ -237,6 +255,9 @@ export interface SchoolClass {
 export interface Student {
   id: number;
   admission_number: string;
+  lin?: string;
+  id_issued_year?: number;
+  id_valid_until_year?: number;
   full_name: string;
   gender: 'Male' | 'Female';
   date_of_birth: string;
@@ -258,6 +279,37 @@ export interface Student {
   current_term_fee?: number;
   fee_notes?: string;
   status: 'Active' | 'Inactive';
+}
+
+export function computeStudentIdValidity(
+  classLabelOrName: string,
+  issuedYearInput?: number | string | null
+): { issuedYear: number; validUntilYear: number; label: string } {
+  const currentYear = new Date().getFullYear();
+  const parsedIssued = Number(issuedYearInput);
+  const issuedYear =
+    Number.isInteger(parsedIssued) && parsedIssued >= 2000 && parsedIssued <= 2100 ? parsedIssued : currentYear;
+
+  const norm = String(classLabelOrName || '').trim().toUpperCase().replace(/\./g, '');
+  let remainingYears = 3;
+  if (norm.includes('BABY')) remainingYears = 9;
+  else if (norm.includes('MIDDLE')) remainingYears = 8;
+  else if (norm.includes('TOP')) remainingYears = 7;
+  else if (/\bP1\b|^P1/.test(norm)) remainingYears = 6;
+  else if (/\bP2\b|^P2/.test(norm)) remainingYears = 5;
+  else if (/\bP3\b|^P3/.test(norm)) remainingYears = 4;
+  else if (/\bP4\b|^P4/.test(norm)) remainingYears = 3;
+  else if (/\bP5\b|^P5/.test(norm)) remainingYears = 2;
+  else if (/\bP6\b|^P6/.test(norm)) remainingYears = 1;
+  else if (/\bP7\b|^P7/.test(norm)) remainingYears = 0;
+  else if (norm.includes('TAHFIZ')) remainingYears = 3;
+
+  const validUntilYear = issuedYear + remainingYears;
+  return {
+    issuedYear,
+    validUntilYear,
+    label: `Valid up to P.7 (${validUntilYear})`,
+  };
 }
 
 export type PaymentCategory =
@@ -366,6 +418,16 @@ export interface AcademicMark {
   class_label: string;
   term_year: string;
   exam_name: string;
+  mid_english?: number;
+  mid_math?: number;
+  mid_science?: number;
+  mid_sst?: number;
+  end_english?: number;
+  end_math?: number;
+  end_science?: number;
+  end_sst?: number;
+  mid_term_saved?: number;
+  end_term_saved?: number;
   english_score: number;
   math_score: number;
   science_score: number;
@@ -695,4 +757,41 @@ export interface ChatPresenceUser {
   roomId: ChatRoomId;
 }
 
+export interface TransactionNotification {
+  id: number;
+  title: string;
+  message: string;
+  category: string;
+  entity_type: string;
+  target_id: string;
+  actor_name: string;
+  is_read: boolean;
+  created_at: string;
+}
 
+export type RecycleBinEntityType =
+  | 'student'
+  | 'staff'
+  | 'class'
+  | 'payment'
+  | 'expense'
+  | 'staff_payment'
+  | 'academic_mark'
+  | 'subject'
+  | 'subject_assignment'
+  | 'user'
+  | 'website_media'
+  | 'fee_category'
+  | 'school_term'
+  | 'fee_structure';
+
+export interface RecycleBinItem {
+  id: number;
+  entity_type: RecycleBinEntityType;
+  entity_id: number;
+  display_name: string;
+  summary: string;
+  deleted_by: string;
+  deleted_by_role: string;
+  deleted_at: string;
+}

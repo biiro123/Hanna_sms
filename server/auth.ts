@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { getDb } from './db.ts';
 import {
+  canAccessRecycleBin,
   hasPermission,
   normalizePermissions,
   type AuthUser,
@@ -165,6 +166,24 @@ export function requireRole(allowedRoles: UserRole[]) {
   };
 }
 
+export function isRecycleBinAuthorized(user?: AuthUser | null): boolean {
+  return canAccessRecycleBin(user);
+}
+
+export function requireAdminOrDirector(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  if (!req.authUser) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!isRecycleBinAuthorized(req.authUser)) {
+    res.status(403).json({
+      error: 'Restricted: Only Administrators or Directors can access or restore Recycle Bin items.',
+    });
+    return;
+  }
+  next();
+}
+
 export function requirePermission(required: PermissionKey | PermissionKey[]) {
   const keys = Array.isArray(required) ? required : [required];
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
@@ -182,3 +201,4 @@ export function requirePermission(required: PermissionKey | PermissionKey[]) {
     next();
   };
 }
+

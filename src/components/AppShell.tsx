@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Banknote,
+  Bell,
   BookOpen,
   BookOpenCheck,
   CalendarCheck2,
+  CheckCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -20,7 +22,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { hasPermission, type AuthUser, type PermissionKey } from '../shared/types.ts';
+import { apiFetch } from '../lib/api.ts';
+import { SYNC_COMPLETED_EVENT_NAME } from '../lib/offlineSync.ts';
+import {
+  hasPermission,
+  isAdminOrDirector,
+  type AuthUser,
+  type PermissionKey,
+  type TransactionNotification,
+} from '../shared/types.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { SchoolCrest } from './SchoolCrest.tsx';
 
@@ -76,6 +86,7 @@ export type SidebarPageId =
   | 'users-manage'
   | 'users-logs'
   | 'users-media'
+  | 'users-recycle-bin'
   | 'chat'
   | 'system-guide';
 
@@ -223,6 +234,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'users-manage', label: 'Manage Users' },
       { id: 'users-logs', label: 'Audit Logs' },
       { id: 'users-media', label: 'Website Images', adminOnly: true },
+      { id: 'users-recycle-bin', label: 'Recycle Bin', adminOnly: true },
     ],
   },
 ];
@@ -277,6 +289,75 @@ export const AppShell: React.FC<AppShellProps> = ({
     users: true,
   });
 
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<TransactionNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  const loadNotifications = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const data = await apiFetch<{ notifications: TransactionNotification[]; unread_count: number }>(
+        '/api/notifications'
+      );
+      setNotifications(data.notifications);
+      setUnreadCount(data.unread_count);
+    } catch {
+      // Ignore silent polling errors when offline
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadNotifications();
+    const onSyncDone = () => void loadNotifications();
+    const interval = window.setInterval(() => {
+      if (navigator.onLine) void loadNotifications();
+    }, 25000);
+    window.addEventListener(SYNC_COMPLETED_EVENT_NAME, onSyncDone);
+    return () => {
+      window.removeEventListener(SYNC_COMPLETED_EVENT_NAME, onSyncDone);
+      window.clearInterval(interval);
+    };
+  }, [loadNotifications]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notifOpen]);
+
+  const markNotificationRead = async (id: number) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    setUnreadCount((prev) => Math.max(0, prev - 1));
+    try {
+      await apiFetch(`/api/notifications/${id}/read`, { method: 'POST' });
+    } catch {
+      // Ignore if offline
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    setUnreadCount(0);
+    try {
+      await apiFetch('/api/notifications/read-all', { method: 'POST' });
+    } catch {
+      // Ignore if offline
+    }
+  };
+
   const checkPermission = (perm?: PermissionKey | PermissionKey[]) => {
     if (!perm) return true;
     const keys = Array.isArray(perm) ? perm : [perm];
@@ -287,7 +368,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     .map((s) => ({
       ...s,
       items: s.items.filter((i) => {
-        if (i.adminOnly && user.role !== 'admin') return false;
+        if (i.adminOnly && !isAdminOrDirector(user)) return false;
         return checkPermission(i.permission);
       }),
     }))
@@ -555,7 +636,83 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !notifOpen;
+                  setNotifOpen(next);
+                  if (next) void loadNotifications();
+                }}
+                aria-label="Open transaction notifications"
+                title="School Transaction Notifications"
+                className="relative inline-flex items-center justify-center rounded-md bg-white/15 hover:bg-white/25 border border-white/25 p-2 text-white transition-colors cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 max-h-[75dvh] flex flex-col rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl overflow-hidden z-50">
+                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-slate-900">Transaction Notifications</h3>
+                      <p className="text-[11px] text-slate-500">
+                        {unreadCount > 0 ? `${unreadCount} unread activity alert(s)` : 'All caught up'}
+                      </p>
+                    </div>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void markAllNotificationsRead()}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Mark all read</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No transaction alerts recorded yet.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            if (!n.is_read) void markNotificationRead(n.id);
+                          }}
+                          className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                            n.is_read ? 'bg-white hover:bg-slate-50' : 'bg-blue-50/70 hover:bg-blue-50'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-bold text-slate-900">{n.title}</p>
+                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {n.category}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-700 mt-0.5 leading-snug">{n.message}</p>
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            By {n.actor_name} &middot; {new Date(n.created_at).toLocaleString()}
+                          </p>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <PWAInstallButton variant="header" />
             <span className="hidden sm:inline text-sm font-medium text-white whitespace-nowrap">
               {user.username} ({user.role})
