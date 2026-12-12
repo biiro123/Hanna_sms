@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Home } from 'lucide-react';
 import { apiFetch, saveAuthSession } from '../lib/api.ts';
 import type { AuthUser } from '../shared/types.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
@@ -25,7 +25,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [showForgotHelp, setShowForgotHelp] = useState(false);
 
   // First-run setup state
-  const [adminFullName, setAdminFullName] = useState('Mr. Ssemakula David');
+  const [adminFullName, setAdminFullName] = useState('Wanjoga Muhamedi');
   const [adminUsername, setAdminUsername] = useState('headteacher');
   const [adminPassword, setAdminPassword] = useState('');
   const [provisionStaffAccounts, setProvisionStaffAccounts] = useState(true);
@@ -83,13 +83,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     <div className="min-h-screen w-full bg-[#135332] flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-[440px] rounded-xl bg-white px-7 py-9 sm:px-10 sm:py-10 shadow-xl">
         {onBackToWebsite && (
-          <div className="mb-4">
+          <div className="mb-4 flex items-center justify-between">
             <button
               type="button"
               onClick={onBackToWebsite}
-              className="text-xs font-semibold text-[#0B63CE] hover:text-[#0952AD] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#135332] hover:bg-emerald-50 hover:border-emerald-300 transition-colors cursor-pointer"
             >
-              &larr; Back to School Website
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <Home className="w-3.5 h-3.5" />
+              <span>Back to Home Page</span>
             </button>
           </div>
         )}
@@ -292,8 +294,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </form>
         )}
 
-        <div className="mt-5 pt-4 border-t border-slate-100">
+        <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
           <PWAInstallButton variant="login" />
+          {onBackToWebsite && (
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={onBackToWebsite}
+                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#0B63CE] hover:text-[#0952AD] hover:underline cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>Return to School Home Page</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

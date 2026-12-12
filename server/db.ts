@@ -1419,9 +1419,6 @@ function ensure2027FeesStructure(db: DatabaseSync): void {
 }
 
 function seedWebsiteMediaIfEmpty(db: DatabaseSync): void {
-  const count = (db.prepare('SELECT COUNT(*) AS count FROM website_media').get() as { count: number }).count;
-  if (count > 0) return;
-
   const insert = db.prepare(
     `INSERT OR IGNORE INTO website_media
      (slot_key, folder, filename, default_url, file_url, title, caption, category, is_custom)
@@ -1431,23 +1428,97 @@ function seedWebsiteMediaIfEmpty(db: DatabaseSync): void {
   const defaults: Array<
     [string, 'root' | 'staff' | 'students', string, string, string, string, 'Campus' | 'Pupils' | 'Classrooms' | 'Sports & Masjid']
   > = [
-    ['bg1', 'root', 'bg1.jpg', '/assets/images/bg1.jpg', 'Main Campus Courtyard & Classroom Blocks', 'Tidy brick classroom blocks, walkways, and tropical shade trees in Butaleja.', 'Campus'],
-    ['pupils', 'root', 'pupils.jpg', '/assets/images/pupils.jpg', 'Learners in Official Green Islamic Uniform', 'Boys and girls together on the school lawn in crisp green uniforms and hijabs.', 'Pupils'],
-    ['g2', 'root', 'g2.jpg', '/assets/images/g2.jpg', 'Bright Tiled Classroom Environment', 'Well-lit ceramic-tiled classroom interior with wooden desks and chalkboard.', 'Classrooms'],
-    ['play', 'root', 'play.jpg', '/assets/images/play.jpg', 'Sports Pitch & Co-Curricular Football', 'Afternoon physical education and football matches on the main green pitch.', 'Sports & Masjid'],
-    ['mosque', 'root', 'mosque.svg', '/assets/images/mosque.svg', 'Campus Masjid & Quran Memorization Hall', 'Dedicated prayer and Tahfiz space nurturing spiritual values daily.', 'Sports & Masjid'],
-    ['post', 'root', 'post.svg', '/assets/images/post.svg', 'School Entrance Signpost · Butaleja', 'Welcoming main campus gate bearing motto "With Kuran We Live".', 'Campus'],
-    ['g1', 'root', 'g1.jpg', '/assets/images/g1.jpg', 'Morning Assembly & Cohort Life', 'Upper and lower primary learners gathered before morning lessons.', 'Pupils'],
+    [
+      'bg1',
+      'root',
+      'pupils_in_full_uniform_0815aa20.jpg',
+      '/assets/aistudio/pupils_in_full_uniform_0815aa20.jpg',
+      'Pupils in Official Green School Uniforms Outside Classroom Block',
+      'Boys and girls lined up together on the green school lawn in crisp emerald-green uniforms, hijabs, and kufi caps in front of the main blue-roofed classroom wing.',
+      'Pupils',
+    ],
+    [
+      'pupils',
+      'root',
+      'pupils_reciting_quran_5654740c.jpg',
+      '/assets/aistudio/pupils_reciting_quran_5654740c.jpg',
+      'Pupils Holding & Reciting the Holy Quran',
+      'Boys and girls in green uniforms gathered outdoors with open Qurans during guided Tahfiz recitation and Islamic moral instruction at school.',
+      'Pupils',
+    ],
+    [
+      'bg2',
+      'root',
+      'school_compound_dc2c45f0.jpg',
+      '/assets/aistudio/school_compound_dc2c45f0.jpg',
+      'Shaded Mango Tree & Blue-Roofed School Courtyard',
+      'Lush green school compound centered around a large shady mango tree, framed by orange-walled, blue-roofed classroom blocks under clear blue skies.',
+      'Campus',
+    ],
+    [
+      'post',
+      'root',
+      'school_post_02a74ab0.jpg',
+      '/assets/aistudio/school_post_02a74ab0.jpg',
+      'Official School Signpost · Muhula Nampologoma Road',
+      'Main school signpost displaying "Hanna Islamic Nursery & Pri. School — Mixed Day & Boarding, Butaleja District" and motto "With Kuran We Live" at the green school entrance.',
+      'Campus',
+    ],
+    [
+      'g1',
+      'root',
+      'a_pupil_on_a_compound_e8b2efc2.jpg',
+      '/assets/aistudio/a_pupil_on_a_compound_e8b2efc2.jpg',
+      'Primary Girl in Green Uniform & White Hijab on School Lawn',
+      'A pupil in her emerald-green dress, white hijab, and school backpack standing on the bright green school grass with the blue-roofed classroom block behind her.',
+      'Pupils',
+    ],
+    [
+      'g2',
+      'root',
+      'IMG-20261212-WA0035_f5710f23.jpg',
+      '/assets/aistudio/IMG-20261212-WA0035_f5710f23.jpg',
+      'Primary Boys Cohort Outside Yellow Classroom Wing',
+      'Two orderly rows of boys dressed in emerald-green shirts, dark navy trousers, and striped kufi caps standing on the grass outside their school classroom doorways.',
+      'Classrooms',
+    ],
+    [
+      'play',
+      'root',
+      'students_on_the_compound_96f33ffe.jpg',
+      '/assets/aistudio/students_on_the_compound_96f33ffe.jpg',
+      'Students Walking & Playing Across the Green School Field',
+      'Students in emerald-green uniforms and hijabs enjoying break time across the spacious green school lawn beside the L-shaped blue-roofed classroom blocks.',
+      'Sports & Masjid',
+    ],
+    ['mosque', 'root', 'mosque.svg', '/assets/images/mosque.svg', 'School Masjid & Quran Memorization Hall', 'Dedicated prayer and Tahfiz space nurturing spiritual values daily.', 'Sports & Masjid'],
     ['fees2027', 'root', 'fees_2027_poster.svg', '/assets/images/fees_2027_poster.svg', '2027 Official Fees Structure & Admissions Poster', 'Nursery, Tahfiz to P.7 Day & Boarding fee schedule — zero school requirements, exam, test, or development fees.', 'Campus'],
-    ['logo', 'root', 'logo.png', '/assets/images/logo.png', 'Official Institutional Crest', 'Hanna Islamic Primary School emblem with Quran stand, crescent, and motto ribbon.', 'Campus'],
-    ['bg2', 'root', 'bg2.jpg', '/assets/images/bg2.jpg', 'Campus Open Field & Playgrounds', 'Spacious school compound and greenery along Muhula Road, Nampologoma.', 'Campus'],
+    ['logo', 'root', 'logo.png', '/assets/images/logo.png', 'Official School Crest', 'Hanna Islamic Primary School emblem with Quran stand, crescent, and motto ribbon.', 'Campus'],
     ['hanna', 'root', 'hanna.jpg', '/assets/images/hanna.jpg', 'Main Classroom Block Panorama', 'Full exterior view of the main teaching wing at Hanna Islamic Primary School.', 'Classrooms'],
-    ['pup', 'root', 'pup.jpg', '/assets/images/pup.jpg', 'Primary Learners Portrait', 'Pupils in clean school uniform ready for morning classes.', 'Pupils'],
+    ['pup', 'root', 'pup.jpg', '/assets/images/pup.jpg', 'Primary Pupils Portrait', 'Pupils in clean school uniform ready for morning classes.', 'Pupils'],
     ['staff_avatar', 'staff', 'staff_avatar.svg', '/assets/images/staff/staff_avatar.svg', 'Staff Portraits Subfolder', 'Default directory avatar for teaching and bursar staff assets.', 'Campus'],
     ['student_avatar', 'students', 'student_avatar.svg', '/assets/images/students/student_avatar.svg', 'Students Passport Subfolder', 'Default directory avatar for registered pupil passport photos.', 'Pupils'],
   ];
 
   for (const [slotKey, folder, filename, url, title, caption, category] of defaults) {
     insert.run(slotKey, folder, filename, url, url, title, caption, category);
+  }
+
+  // Upgrade existing installations whose built-in slots still use legacy paths or legacy wording
+  const upgradeBuiltInSlot = db.prepare(
+    `UPDATE website_media
+     SET filename = ?, default_url = ?, file_url = ?, title = ?, caption = ?, category = ?, updated_at = datetime('now')
+     WHERE slot_key = ? AND is_custom = 0
+       AND (
+         default_url LIKE '/assets/images/%'
+         OR title LIKE '%Campus%' OR title LIKE '%Institutional%' OR title LIKE '%Learner%'
+         OR caption LIKE '%campus%' OR caption LIKE '%learner%'
+       )`
+  );
+  const syncSlots = new Set(['bg1', 'pupils', 'bg2', 'post', 'g1', 'g2', 'play', 'mosque', 'logo', 'pup']);
+  for (const [slotKey, , filename, url, title, caption, category] of defaults) {
+    if (syncSlots.has(slotKey)) {
+      upgradeBuiltInSlot.run(filename, url, url, title, caption, category, slotKey);
+    }
   }
 }

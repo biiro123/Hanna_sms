@@ -754,7 +754,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadReceiptPdf(receiptPreview, totals)}
+                  onClick={() => void downloadReceiptPdf(receiptPreview, totals)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] hover:bg-[#0952AD] px-4 py-2 text-sm font-semibold text-white transition-colors cursor-pointer"
                 >
                   <FileDown className="w-4 h-4" />

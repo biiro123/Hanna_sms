@@ -43,79 +43,55 @@ interface GalleryAsset {
   featured?: boolean;
 }
 
+const formatGalleryCategory = (cat: GalleryAsset['category'] | 'All'): string =>
+  cat === 'Campus' ? 'School' : cat;
+
 const GALLERY_ASSETS: GalleryAsset[] = [
   {
-    id: 'bg1',
-    src: '/assets/images/bg1.jpg',
-    title: 'Main Campus Courtyard & Classroom Blocks',
-    caption: 'Tidy brick classroom blocks, walkways, and tropical shade trees in Butaleja.',
+    id: 'bg2',
+    src: '/assets/aistudio/school_compound_dc2c45f0.jpg',
+    title: 'Shaded Mango Tree & Blue-Roofed School Courtyard',
+    caption:
+      'Lush green school compound centered around a large shady mango tree, framed by orange-walled, blue-roofed classroom blocks under clear blue skies.',
     category: 'Campus',
-    folderPath: 'assets/images/bg1.jpg',
+    folderPath: 'assets/aistudio/school_compound_dc2c45f0.jpg',
     featured: true,
   },
   {
-    id: 'pupils',
-    src: '/assets/images/pupils.jpg',
-    title: 'Learners in Official Green Islamic Uniform',
-    caption: 'Boys and girls together on the school lawn in crisp green uniforms and hijabs.',
-    category: 'Pupils',
-    folderPath: 'assets/images/pupils.jpg',
-  },
-  {
-    id: 'g2',
-    src: '/assets/images/g2.jpg',
-    title: 'Bright Tiled Classroom Environment',
-    caption: 'Well-lit ceramic-tiled classroom interior with wooden desks and chalkboard.',
-    category: 'Classrooms',
-    folderPath: 'assets/images/g2.jpg',
-  },
-  {
-    id: 'play',
-    src: '/assets/images/play.jpg',
-    title: 'Sports Pitch & Co-Curricular Football',
-    caption: 'Afternoon physical education and football matches on the main green pitch.',
-    category: 'Sports & Masjid',
-    folderPath: 'assets/images/play.jpg',
-  },
-  {
-    id: 'mosque',
-    src: '/assets/images/mosque.svg',
-    title: 'Campus Masjid & Quran Memorization Hall',
-    caption: 'Dedicated prayer and Tahfiz space nurturing spiritual values daily.',
-    category: 'Sports & Masjid',
-    folderPath: 'assets/images/mosque.svg',
-  },
-  {
     id: 'post',
-    src: '/assets/images/post.svg',
-    title: 'School Entrance Signpost · Butaleja',
-    caption: 'Welcoming main campus gate bearing motto "With Kuran We Live".',
+    src: '/assets/aistudio/school_post_02a74ab0.jpg',
+    title: 'Official School Signpost · Muhula Nampologoma Road',
+    caption:
+      'Main school signpost displaying "Hanna Islamic Nursery & Pri. School — Mixed Day & Boarding, Butaleja District" and motto "With Kuran We Live" at the green school entrance.',
     category: 'Campus',
-    folderPath: 'assets/images/post.svg',
+    folderPath: 'assets/aistudio/school_post_02a74ab0.jpg',
   },
   {
     id: 'g1',
-    src: '/assets/images/g1.jpg',
-    title: 'Morning Assembly & Cohort Life',
-    caption: 'Upper and lower primary learners gathered before morning lessons.',
+    src: '/assets/aistudio/a_pupil_on_a_compound_e8b2efc2.jpg',
+    title: 'Primary Girl in Green Uniform & White Hijab on School Lawn',
+    caption:
+      'A pupil in her emerald-green dress, white hijab, and school backpack standing on the bright green school grass with the blue-roofed classroom block behind her.',
     category: 'Pupils',
-    folderPath: 'assets/images/g1.jpg',
+    folderPath: 'assets/aistudio/a_pupil_on_a_compound_e8b2efc2.jpg',
   },
   {
-    id: 'fees2027',
-    src: '/assets/images/fees_2027_poster.svg',
-    title: '2027 Official Fees Structure & Admissions Poster',
-    caption: 'Nursery, Tahfiz to P.7 Day & Boarding fee schedule — zero school requirements, exam, test, or development fees.',
-    category: 'Campus',
-    folderPath: 'assets/images/fees_2027_poster.svg',
+    id: 'g2',
+    src: '/assets/aistudio/IMG-20261212-WA0035_f5710f23.jpg',
+    title: 'Primary Boys Cohort Outside Yellow Classroom Wing',
+    caption:
+      'Two orderly rows of boys dressed in emerald-green shirts, dark navy trousers, and striped kufi caps standing on the grass outside their school classroom doorways.',
+    category: 'Classrooms',
+    folderPath: 'assets/aistudio/IMG-20261212-WA0035_f5710f23.jpg',
   },
   {
-    id: 'logo',
-    src: '/assets/images/logo.png',
-    title: 'Official Institutional Crest',
-    caption: 'Hanna Islamic Primary School emblem with Quran stand, crescent, and motto ribbon.',
-    category: 'Campus',
-    folderPath: 'assets/images/logo.png',
+    id: 'play',
+    src: '/assets/aistudio/students_on_the_compound_96f33ffe.jpg',
+    title: 'Students Walking & Playing Across the Green School Field',
+    caption:
+      'Students in emerald-green uniforms and hijabs enjoying break time across the spacious green school lawn beside the L-shaped blue-roofed classroom blocks.',
+    category: 'Sports & Masjid',
+    folderPath: 'assets/aistudio/students_on_the_compound_96f33ffe.jpg',
   },
 ];
 
@@ -129,18 +105,51 @@ const FOLDER_CONTENTS: Record<
     label: 'images (root)',
     path: 'hanna_sms/assets/images/',
     files: [
-      { name: 'bg1.jpg', preview: '/assets/images/bg1.jpg', note: 'Campus Courtyard' },
-      { name: 'bg2.jpg', preview: '/assets/images/bg2.jpg', note: 'Campus Pitch' },
-      { name: 'g1.jpg', preview: '/assets/images/g1.jpg', note: 'Pupil Group' },
-      { name: 'g2.jpg', preview: '/assets/images/g2.jpg', note: 'Classroom Interior' },
-      { name: 'hanna.jpg', preview: '/assets/images/hanna.jpg', note: 'Main Block' },
-      { name: 'fees_2027_poster.svg', preview: '/assets/images/fees_2027_poster.svg', note: '2027 Official Fees Flyer' },
-      { name: 'logo.png', preview: '/assets/images/logo.png', note: 'School Crest' },
-      { name: 'mosque.svg', preview: '/assets/images/mosque.svg', note: 'Campus Masjid' },
-      { name: 'play.jpg', preview: '/assets/images/play.jpg', note: 'Sports Field' },
-      { name: 'post.svg', preview: '/assets/images/post.svg', note: 'Gate Signpost' },
-      { name: 'pup.jpg', preview: '/assets/images/pup.jpg', note: 'Uniform Portrait' },
-      { name: 'pupils.jpg', preview: '/assets/images/pupils.jpg', note: 'Learners Cohort' },
+      {
+        name: 'pupils_in_full_uniform_0815aa20.jpg',
+        preview: '/assets/aistudio/pupils_in_full_uniform_0815aa20.jpg',
+        note: 'Home Hero: Pupils in Uniform',
+      },
+      {
+        name: 'pupils_reciting_quran_5654740c.jpg',
+        preview: '/assets/aistudio/pupils_reciting_quran_5654740c.jpg',
+        note: 'Home Card: Pupils Reciting Quran',
+      },
+      {
+        name: 'school_compound_dc2c45f0.jpg',
+        preview: '/assets/aistudio/school_compound_dc2c45f0.jpg',
+        note: 'Gallery: Mango Tree Courtyard',
+      },
+      {
+        name: 'school_post_02a74ab0.jpg',
+        preview: '/assets/aistudio/school_post_02a74ab0.jpg',
+        note: 'Gallery: School Signpost',
+      },
+      {
+        name: 'a_pupil_on_a_compound_e8b2efc2.jpg',
+        preview: '/assets/aistudio/a_pupil_on_a_compound_e8b2efc2.jpg',
+        note: 'Gallery: Pupil on Green Lawn',
+      },
+      {
+        name: 'IMG-20261212-WA0035_f5710f23.jpg',
+        preview: '/assets/aistudio/IMG-20261212-WA0035_f5710f23.jpg',
+        note: 'Gallery: Primary Boys Cohort',
+      },
+      {
+        name: 'students_on_the_compound_96f33ffe.jpg',
+        preview: '/assets/aistudio/students_on_the_compound_96f33ffe.jpg',
+        note: 'Gallery: Students on School Field',
+      },
+      {
+        name: 'fees_2027_poster.svg',
+        preview: '/assets/images/fees_2027_poster.svg',
+        note: '2027 Official Fees Flyer',
+      },
+      {
+        name: 'logo.png',
+        preview: '/assets/images/logo.png',
+        note: 'School Crest',
+      },
     ],
   },
   staff: {
@@ -161,7 +170,7 @@ const FOLDER_CONTENTS: Record<
       {
         name: 'student_avatar.svg',
         preview: '/assets/images/students/student_avatar.svg',
-        note: 'Registered Learner Passport Photos Directory',
+        note: 'Registered Student Passport Photos Directory',
       },
     ],
   },
@@ -448,19 +457,40 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
     return found?.file_url || fallback;
   };
 
-  const FEATURED_HIDDEN_SLOTS = new Set(['bg2', 'hanna', 'pup', 'staff_avatar', 'student_avatar']);
+  const GALLERY_EXCLUDED_SLOTS = new Set([
+    'bg1',
+    'pupils',
+    'mosque',
+    'hanna',
+    'pup',
+    'fees2027',
+    'logo',
+    'staff_avatar',
+    'student_avatar',
+  ]);
+  const GALLERY_ORDER = ['bg2', 'post', 'g1', 'g2', 'play'];
   const liveGalleryAssets: GalleryAsset[] =
     mediaList.length > 0
       ? mediaList
-          .filter((m) => m.folder === 'root' && (m.is_custom === 1 || !FEATURED_HIDDEN_SLOTS.has(m.slot_key)))
+          .filter((m) => m.folder === 'root' && (m.is_custom === 1 || !GALLERY_EXCLUDED_SLOTS.has(m.slot_key)))
+          .sort((a, b) => {
+            const idxA = GALLERY_ORDER.indexOf(a.slot_key);
+            const idxB = GALLERY_ORDER.indexOf(b.slot_key);
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return a.id - b.id;
+          })
           .map((m) => ({
             id: m.slot_key,
             src: m.file_url,
             title: m.title,
             caption: m.caption,
             category: m.category,
-            folderPath: `assets/images/${m.filename}`,
-            featured: m.slot_key === 'bg1',
+            folderPath: m.file_url.includes('/assets/aistudio/')
+              ? `assets/aistudio/${m.filename}`
+              : `assets/images/${m.filename}`,
+            featured: m.slot_key === 'bg2',
           }))
       : GALLERY_ASSETS;
 
@@ -623,8 +653,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <div className="lg:col-span-6">
                     <div className="overflow-hidden rounded-2xl border-2 border-white/20 bg-slate-900/20 shadow-xl aspect-16/10">
                       <img
-                        src={getLiveMediaUrl('bg1', '/assets/images/bg1.jpg')}
-                        alt="Hanna Islamic Primary School Campus Compound in Butaleja"
+                        src={getLiveMediaUrl('bg1', '/assets/aistudio/pupils_in_full_uniform_0815aa20.jpg')}
+                        alt="Hanna Islamic Primary School pupils in emerald-green uniforms lined up outside the blue-roofed classroom block"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
@@ -641,7 +671,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-[#135332] tabular-nums">
                     {stats.active_students}
                   </p>
-                  <p className="text-xs font-medium text-slate-700 mt-1">Active Registered Learners</p>
+                  <p className="text-xs font-medium text-slate-700 mt-1">Active Registered Pupils</p>
                 </div>
                 <div>
                   <p className="font-mono text-2xl sm:text-3xl font-bold text-[#0B63CE] tabular-nums">
@@ -664,13 +694,13 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               </div>
             </section>
 
-            {/* Sky-Blue Institutional Pillars Grid */}
+            {/* Sky-Blue School Pillars Grid */}
             <section className="bg-gradient-to-b from-[#EFF6FF] to-[#DBEAFE]/70 py-14">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#0B63CE]">
-                      01 &ndash; 04 &middot; Institutional Pillars
+                      01 &ndash; 04 &middot; School Pillars
                     </p>
                     <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-slate-950 tracking-tight">
                       Built for Strong Academics and Moral Character
@@ -690,8 +720,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <div className="lg:col-span-2 rounded-2xl border border-blue-200 bg-white overflow-hidden grid grid-cols-1 md:grid-cols-2 shadow-xs">
                     <div className="aspect-4/3 md:aspect-auto bg-slate-100">
                       <img
-                        src={getLiveMediaUrl('pupils', '/assets/images/pupils.jpg')}
-                        alt="Hanna Islamic Primary School pupils in uniform"
+                        src={getLiveMediaUrl('pupils', '/assets/aistudio/pupils_reciting_quran_5654740c.jpg')}
+                        alt="Hanna Islamic Primary School pupils in green uniforms holding open Qurans and reciting together"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
@@ -711,7 +741,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                         onClick={() => navigateTo('gallery')}
                         className="text-sm font-semibold text-[#0B63CE] hover:text-[#0952AD] text-left cursor-pointer"
                       >
-                        Browse Campus Gallery &rarr;
+                        Browse School Gallery &rarr;
                       </button>
                     </div>
                   </div>
@@ -743,7 +773,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       Instant Real-Time Chat With Staff &amp; Bursar
                     </h3>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Message our Headteacher, Class Teachers, or Bursar directly from any website page regarding learner progress, fees, or admissions.
+                      Message our Headteacher, Class Teachers, or Bursar directly from any website page regarding pupil progress, fees, or admissions.
                     </p>
                     <button
                       type="button"
@@ -757,7 +787,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   {/* Card 04 */}
                   <div className="lg:col-span-2 rounded-2xl border border-emerald-200 bg-white p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                     <div className="space-y-2">
-                      <p className="font-mono text-xs font-bold text-[#135332]">04. NAMPOLOGOMA CAMPUS &amp; MOBILE APP</p>
+                      <p className="font-mono text-xs font-bold text-[#135332]">04. HANNA ISLAMIC SCHOOL &amp; MOBILE APP</p>
                       <h3 className="font-display text-lg font-bold text-slate-950">
                         Install HANNA SMS on Your Phone or Computer
                       </h3>
@@ -796,7 +826,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
                 <div className="lg:col-span-6 space-y-5">
                   <p className="text-base text-slate-700 leading-relaxed">
-                    Guided by our motto <strong>&ldquo;With Kuran We Live&rdquo;</strong>, Hanna Islamic Primary School serves families across Butaleja and Eastern Uganda from Baby Class, Middle Class, Top Class, and Tahfiz through Primary Seven. Every learner receives strong UNEB instruction alongside daily Islamic moral upbringing.
+                    Guided by our motto <strong>&ldquo;With Kuran We Live&rdquo;</strong>, Hanna Islamic Primary School serves families across Butaleja and Eastern Uganda from Baby Class, Middle Class, Top Class, and Tahfiz through Primary Seven. Every pupil receives strong UNEB instruction alongside daily Islamic moral upbringing.
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                     <div className="rounded-xl border border-blue-200 p-4 bg-white/90">
@@ -806,7 +836,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       </p>
                     </div>
                     <div className="rounded-xl border border-emerald-200 p-4 bg-white/90">
-                      <h3 className="font-display font-bold text-sm text-[#135332]">Campus &amp; Contacts</h3>
+                      <h3 className="font-display font-bold text-sm text-[#135332]">School &amp; Contacts</h3>
                       <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                         Muhula Road, Nampologoma, Butaleja District &middot; WhatsApp (Director): +256706280591 &middot; TikTok: @hannaislamic2017
                       </p>
@@ -842,7 +872,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       ['4. Primary Seven (P.7)', FEES_2027.DAY_P7],
                       ['5. Optional Lunch Fee', FEES_2027.LUNCH_FEE],
                       ['6. Official Uniform Fee', FEES_2027.UNIFORM_FEE],
-                      ['7. Admission Fee (New Learners)', FEES_2027.ADMISSION_FEE],
+                      ['7. Admission Fee (New Pupils)', FEES_2027.ADMISSION_FEE],
                     ].map(([label, amount]) => (
                       <div key={String(label)} className="py-2.5 flex items-center justify-between gap-4">
                         <span className="font-medium text-slate-800">{label}</span>
@@ -864,7 +894,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                         ['2. Primary Seven (P.7)', FEES_2027.BOARDING_P7],
                         ['3. Tahfiz (Quran Memorization)', FEES_2027.BOARDING_TAHFIZ],
                         ['4. Optional Uniform Fee', FEES_2027.UNIFORM_FEE],
-                        ['5. Admission Fee (New Learners)', FEES_2027.ADMISSION_FEE],
+                        ['5. Admission Fee (New Pupils)', FEES_2027.ADMISSION_FEE],
                       ].map(([label, amount]) => (
                         <div key={String(label)} className="py-2.5 flex items-center justify-between gap-4">
                           <span className="font-medium text-slate-800">{label}</span>
@@ -961,13 +991,13 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
             <div className="bg-gradient-to-r from-[#135332] via-[#0F766E] to-[#0B63CE] text-white py-10">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-300">
-                  Academic &amp; Institutional Portfolio
+                  Academic &amp; School Portfolio
                 </p>
                 <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
-                  Programs, PLE Performance &amp; Student Life Highlights
+                  Programs, Pupils &amp; 2027 School Highlights
                 </h1>
                 <p className="text-sm sm:text-base text-emerald-100 max-w-2xl">
-                  Explore how Hanna Islamic Primary School prepares learners academically, spiritually, and physically across Nursery, Tahfiz, and Primary 1–7.
+                  Explore how Hanna Islamic Primary School prepares pupils and students academically, spiritually, and morally across Nursery, Tahfiz, and Primary 1–7.
                 </p>
               </div>
             </div>
@@ -977,65 +1007,65 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <article className="rounded-2xl border border-emerald-200 bg-white overflow-hidden flex flex-col shadow-xs">
                   <div className="aspect-4/3 bg-slate-100">
                     <img
-                      src={getLiveMediaUrl('pupils', '/assets/images/pupils.jpg')}
-                      alt="Upper Primary UNEB Scholars"
+                      src={getLiveMediaUrl('g2', '/assets/aistudio/IMG-20261212-WA0035_f5710f23.jpg')}
+                      alt="Primary boys cohort standing in uniform outside the yellow school classroom wing"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
                   <div className="p-6 space-y-2.5 flex-1">
                     <p className="font-mono text-xs font-semibold text-[#135332]">
-                      P6 &ndash; P7 &middot; UNEB CANDIDATES
+                      P1 &ndash; P7 &middot; UNEB PRIMARY CLASSES
                     </p>
                     <h2 className="font-display text-lg font-bold text-slate-950">
-                      Primary Leaving Examination Excellence
+                      Primary Boys &amp; UNEB Classroom Readiness
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Targeted coaching in English, Mathematics, Integrated Science, and SST using automated PLE 9-point grading (D1&ndash;F9) and mock analysis.
+                      Primary pupils dressed neatly outside their classroom block, focused on English, Mathematics, Integrated Science, and Social Studies with automated P.L.E. grading (D1&ndash;F9).
                     </p>
                   </div>
                 </article>
 
                 <article className="rounded-2xl border border-blue-200 bg-white overflow-hidden flex flex-col shadow-xs">
-                  <div className="aspect-4/3 bg-slate-50">
+                  <div className="aspect-4/3 bg-slate-100">
                     <img
-                      src={getLiveMediaUrl('mosque', '/assets/images/mosque.svg')}
-                      alt="Hanna Islamic School Masjid and Quran Studies"
+                      src={getLiveMediaUrl('bg1', '/assets/aistudio/pupils_in_full_uniform_0815aa20.jpg')}
+                      alt="Pupils in official green school uniforms lined up outside the blue-roofed classroom building"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
                   <div className="p-6 space-y-2.5 flex-1">
                     <p className="font-mono text-xs font-semibold text-[#0B63CE]">
-                      TAHFIZ &middot; TARBIYAH &middot; QURAN
+                      NURSERY &middot; TAHFIZ &middot; DISCIPLINE
                     </p>
                     <h2 className="font-display text-lg font-bold text-slate-950">
-                      Quran Memorization &amp; Moral Upbringing
+                      Whole-School Uniform Pride &amp; Islamic Tarbiyah
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Dedicated Tahfiz program alongside daily congregation at our campus Masjid, Arabic literacy, and respectful school discipline.
+                      Boys and girls united on the school lawn in crisp green uniforms and hijabs, combining daily Tahfiz Quran values with strong primary education.
                     </p>
                   </div>
                 </article>
 
                 <article className="rounded-2xl border border-teal-200 bg-white overflow-hidden flex flex-col shadow-xs">
-                  <div className="aspect-4/3 bg-slate-100">
+                  <div className="aspect-4/3 bg-white p-2 border-b border-slate-100">
                     <img
-                      src={getLiveMediaUrl('play', '/assets/images/play.jpg')}
-                      alt="Pupils playing football on the campus field"
+                      src={getLiveMediaUrl('fees2027', '/assets/images/fees_2027_poster.svg')}
+                      alt="Hanna Islamic Primary School Admissions for 2027 Day and Boarding Fees Poster"
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   </div>
                   <div className="p-6 space-y-2.5 flex-1">
                     <p className="font-mono text-xs font-semibold text-[#135332]">
-                      ATHLETICS &middot; CO-CURRICULAR
+                      2027 ADMISSIONS &middot; DAY &amp; BOARDING
                     </p>
                     <h2 className="font-display text-lg font-bold text-slate-950">
-                      Sports, Football &amp; Teamwork on Campus
+                      Admissions for 2027 &mdash; Academic Year Open
                     </h2>
                     <p className="text-sm text-slate-600 leading-relaxed">
-                      Active physical education, football tournaments, and inter-house teamwork on our spacious green school pitch in Nampologoma.
+                      Day fees from UGX 100,000 and Boarding fees from UGX 400,000 across Nursery, Tahfiz, and P.1&ndash;P.7 with zero hidden charges along Muhula Road, Nampologoma.
                     </p>
                   </div>
                 </article>
@@ -1073,7 +1103,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                     School Photo Archive &middot; assets/images
                   </p>
                   <h1 className="mt-1 font-display text-3xl sm:text-4xl font-extrabold tracking-tight">
-                    Campus &amp; Pupil Life Gallery
+                    School &amp; Pupil Life Gallery
                   </h1>
                 </div>
 
@@ -1090,7 +1120,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                           : 'text-white/90 hover:bg-white/15'
                       }`}
                     >
-                      {cat}
+                      {formatGalleryCategory(cat)}
                     </button>
                   ))}
                 </div>
@@ -1130,7 +1160,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   </div>
                   <div className="p-4 space-y-1">
                     <p className="font-mono text-[11px] text-slate-500">
-                      {item.category} &middot; {item.folderPath}
+                      {formatGalleryCategory(item.category)} &middot; {item.folderPath}
                     </p>
                     <h2 className="font-display font-bold text-sm sm:text-base text-slate-950">
                       {item.title}
@@ -1149,7 +1179,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                     Structured Media Subfolders (hanna_sms &rsaquo; assets &rsaquo; images)
                   </h2>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Organized project folder directory separating staff portraits, student passport photos, and campus assets.
+                    Organized project folder directory separating staff portraits, student passport photos, and school assets.
                   </p>
                 </div>
                 <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white border border-slate-200 self-start">
@@ -1267,7 +1297,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <div className="flex items-start gap-3">
                     <MapPin className="w-5 h-5 text-[#135332] shrink-0 mt-0.5" />
                     <div>
-                      <p className="text-xs font-semibold text-slate-900">Campus Address</p>
+                      <p className="text-xs font-semibold text-slate-900">School Address</p>
                       <p className="text-sm text-slate-700">
                         {schoolInfo?.school.location || 'Muhula Road, Nampologoma, Butaleja District'}
                       </p>
@@ -1534,7 +1564,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
 
                         <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                           <div>
-                            <span className="font-semibold text-slate-700">Registered Learner: </span>
+                            <span className="font-semibold text-slate-700">Registered Pupil: </span>
                             <span className="font-bold text-slate-950 uppercase">{admResult.student.full_name}</span>
                           </div>
                           <div>
@@ -1633,14 +1663,14 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                         onClick={resetAdmissionForm}
                         className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-5 py-2.5 text-sm font-semibold text-slate-700 cursor-pointer"
                       >
-                        Register Another Learner
+                        Register Another Pupil
                       </button>
                     </div>
                   </div>
                 );
               })()
             ) : (
-              /* Online Learner Admission & Payment Form */
+              /* Online Pupil Admission & Payment Form */
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                 <div className="lg:col-span-8">
                   <form
@@ -1649,13 +1679,13 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   >
                     <div className="border-b border-slate-200 pb-4">
                       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#135332]">
-                        Online Learner Admission &amp; Fee Payment
+                        Online Pupil Admission &amp; Fee Payment
                       </p>
                       <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-slate-950 tracking-tight">
                         Register Your Child &amp; Pay Tuition Online
                       </h1>
                       <p className="mt-1 text-sm text-slate-600">
-                        Once payment is submitted, the learner is registered automatically, the Bursary panel is updated, and an official confirmation receipt is issued immediately.
+                        Once payment is submitted, the pupil is registered automatically, the Bursary panel is updated, and an official confirmation receipt is issued immediately.
                       </p>
                     </div>
 
@@ -1665,16 +1695,16 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                       </div>
                     )}
 
-                    {/* Section 1: Learner Information */}
+                    {/* Section 1: Pupil Information */}
                     <div className="space-y-4">
                       <h2 className="font-display text-sm font-bold uppercase tracking-wide text-slate-900">
-                        01. Learner Details
+                        01. Pupil Details
                       </h2>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div className="sm:col-span-2">
                           <label htmlFor="adm-fullname" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Learner Full Name *
+                            Pupil Full Name *
                           </label>
                           <input
                             id="adm-fullname"
@@ -1718,14 +1748,14 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
 
                         <div className="sm:col-span-2">
                           <label htmlFor="adm-lin" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Learner Identification Number (LIN &mdash; Optional)
+                            Student Identification Number (LIN &mdash; Optional)
                           </label>
                           <input
                             id="adm-lin"
                             type="text"
                             value={admLin}
                             onChange={(e) => setAdmLin(e.target.value)}
-                            placeholder="Enter learner's UNEB / EMIS LIN if already issued"
+                            placeholder="Enter pupil's UNEB / EMIS LIN if already issued"
                             className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-mono uppercase focus:border-[#135332] focus:outline-none"
                           />
                         </div>
@@ -1819,7 +1849,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
 
                         <div className="sm:col-span-2">
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
-                            Learner Passport Photo (Optional, JPEG/PNG/WebP under 3 MB)
+                            Pupil Passport Photo (Optional, JPEG/PNG/WebP under 3 MB)
                           </label>
                           <div className="flex flex-wrap items-center gap-4">
                             <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-700 cursor-pointer">
@@ -1836,7 +1866,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                               <div className="flex items-center gap-2">
                                 <img
                                   src={admPhotoPreview}
-                                  alt="Selected learner passport"
+                                  alt="Selected pupil passport"
                                   className="w-11 h-11 rounded-lg object-cover border border-slate-200"
                                 />
                                 <span className="text-xs font-medium text-emerald-700">Photo attached</span>
@@ -2062,7 +2092,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2 text-xs text-slate-700 leading-relaxed">
                     <p className="font-semibold text-[#135332]">2027 Zero Hidden Fees &amp; Bursary Sync</p>
                     <p>
-                      No exam fees, test fees, requirements, or development fees. Submitting automatically registers the learner&apos;s <span className="font-mono text-slate-900">HMS/</span> ID and updates the Bursary ledger.
+                      No exam fees, test fees, requirements, or development fees. Submitting automatically registers the pupil&apos;s <span className="font-mono text-slate-900">HMS/</span> ID and updates the Bursary ledger.
                     </p>
                   </div>
                 </aside>
@@ -2146,7 +2176,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
         </button>
       </div>
 
-      {/* Institutional Footer */}
+      {/* School Footer */}
       <footer className="no-print border-t border-emerald-900 bg-[#0B3B24] text-emerald-50 py-8 mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-3">

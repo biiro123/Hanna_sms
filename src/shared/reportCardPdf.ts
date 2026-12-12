@@ -1,3 +1,4 @@
+import { sourceToEmbeddedJpeg } from './idCardPdf.ts';
 import type { StudentReportCardResponse } from './types.ts';
 
 function escPdf(text: string): string {
@@ -37,10 +38,11 @@ export interface EmbeddedJpegPhoto {
  * including passport photo (if available), Mid-Term (40%) + End-of-Term (60%) table,
  * P6/P7-only grading/aggregates/divisions, and Class Teacher & Headteacher remarks/signatures.
  */
-export function downloadReportCardPdf(
+export async function downloadReportCardPdf(
   data: StudentReportCardResponse,
   photo?: EmbeddedJpegPhoto | null
-): void {
+): Promise<void> {
+  const logoJpeg = await sourceToEmbeddedJpeg('/assets/aistudio/logo_3decd228.jpg', 160, 160);
   const { student, report_card, subjects, summary, eligible_for_ple_grading } = data;
   const cmds: string[] = [];
 
@@ -109,37 +111,27 @@ export function downloadReportCardPdf(
   const cx = left + width / 2;
 
   // Official Hanna Islamic Primary School Crest (top left)
-  const ex = left + 42;
-  const ey = top - 45;
-  const er = 21;
-  const drawCirclePath = (cx0: number, cy0: number, rad: number) => {
-    const k0 = rad * 0.5523;
-    return (
-      `${cx0} ${cy0 + rad} m ${cx0 + k0} ${cy0 + rad} ${cx0 + rad} ${cy0 + k0} ${cx0 + rad} ${cy0} c ` +
-      `${cx0 + rad} ${cy0 - k0} ${cx0 + k0} ${cy0 - rad} ${cx0} ${cy0 - rad} c ` +
-      `${cx0 - k0} ${cy0 - rad} ${cx0 - rad} ${cy0 - k0} ${cx0 - rad} ${cy0} c ` +
-      `${cx0 - rad} ${cy0 + k0} ${cx0 - k0} ${cy0 + rad} ${cx0} ${cy0 + rad} c`
-    );
-  };
-  cmds.push(`1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ${drawCirclePath(ex, ey, er)} B`);
-  cmds.push(`${strokeRgb(0.106, 0.318, 0.176)} 1.3 w ${drawCirclePath(ex, ey, er - 2.3)} S`);
-  centeredText(ex, ey + 11.2, 3.8, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
-  centeredText(ex, ey + 7.5, 3.2, 'F2', 0.106, 0.318, 0.176, 'PRIMARY SCHOOL');
-  // Crescent & star (left)
-  cmds.push(
-    `0.106 0.318 0.176 rg ${ex - 4.5} ${ey + 3.8} m ${ex - 11.5} ${ey + 3.2} ${ex - 11.5} ${ey - 5.2} ${ex - 4.5} ${ey - 5.8} c ` +
-      `${ex - 8.2} ${ey - 4.0} ${ex - 8.2} ${ey + 2.0} ${ex - 4.5} ${ey + 3.8} c f`
-  );
-  cmds.push(`0.106 0.318 0.176 rg ${drawCirclePath(ex - 4.6, ey - 1, 1.3)} f`);
-  // Open Quran on Rehal stand (right)
-  cmds.push(`0.42 0.22 0.1 RG 1.2 w ${ex + 1} ${ey - 4.5} m ${ex + 12.5} ${ey - 8} l ${ex + 12.5} ${ey - 4.5} m ${ex + 1} ${ey - 8} l S`);
-  cmds.push(
-    `1 0.99 0.94 rg 0.45 0.22 0.08 RG 0.8 w ${ex - 1} ${ey + 2} m ${ex + 6.5} ${ey + 0.5} l ${ex + 14} ${ey + 2} l ` +
-      `${ex + 13} ${ey - 4} l ${ex + 6.5} ${ey - 5.5} l ${ex} ${ey - 4} l h B`
-  );
-  // Curved bottom ribbon banner
-  rectBox(ex - 18, ey - er - 1, 36, 7.2, 1, 1, 1, 0.106, 0.318, 0.176);
-  centeredText(ex, ey - er + 1.4, 3.1, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
+  if (logoJpeg) {
+    rectBox(left + 16, top - 69, 46, 46, 1, 1, 1, 0.84, 0.88, 0.86);
+    cmds.push(`q 42 0 0 42 ${(left + 18).toFixed(1)} ${(top - 67).toFixed(1)} cm /ImLogo Do Q`);
+  } else {
+    const ex = left + 42;
+    const ey = top - 45;
+    const er = 21;
+    const drawCirclePath = (cx0: number, cy0: number, rad: number) => {
+      const k0 = rad * 0.5523;
+      return (
+        `${cx0} ${cy0 + rad} m ${cx0 + k0} ${cy0 + rad} ${cx0 + rad} ${cy0 + k0} ${cx0 + rad} ${cy0} c ` +
+        `${cx0 + rad} ${cy0 - k0} ${cx0 + k0} ${cy0 - rad} ${cx0} ${cy0 - rad} c ` +
+        `${cx0 - k0} ${cy0 - rad} ${cx0 - rad} ${cy0 - k0} ${cx0 - rad} ${cy0} c ` +
+        `${cx0 - rad} ${cy0 + k0} ${cx0 - k0} ${cy0 + rad} ${cx0} ${cy0 + rad} c`
+      );
+    };
+    cmds.push(`1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ${drawCirclePath(ex, ey, er)} B`);
+    centeredText(ex, ey + 2, 3.8, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
+    rectBox(ex - 18, ey - er - 1, 36, 7.2, 1, 1, 1, 0.106, 0.318, 0.176);
+    centeredText(ex, ey - er + 1.4, 3.1, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
+  }
 
   // School Header
   centeredText(cx, top - 30, 14.5, 'F2', 0.075, 0.325, 0.196, 'HANNA ISLAMIC PRIMARY SCHOOL');
@@ -350,7 +342,7 @@ export function downloadReportCardPdf(
     0.22,
     0.26,
     0.32,
-    `Headteacher: ${report_card.headteacher_name || 'Mr. Ssemakula David'}`
+    `Headteacher: ${report_card.headteacher_name || 'Wanjoga Muhamedi'}`
   );
   text(tableX + 260, cursorY + 8, 8, 'F3', 0.075, 0.325, 0.196, `${(report_card.headteacher_name || 'HT').split(' ').slice(-1)[0]}`);
   text(tableX + 240, cursorY + 7, 7.5, 'F1', 0.3, 0.35, 0.4, 'Signature: ______________________');
@@ -362,7 +354,7 @@ export function downloadReportCardPdf(
 
   const streamContent = cmds.join('\n');
 
-  // Assemble PDF binary cleanly (with optional /Im1 JPEG XObject for Student Passport Photo)
+  // Assemble PDF binary cleanly (with optional /Im1 JPEG XObject for Student Passport Photo and /ImLogo for School Crest)
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const offsets: number[] = [0];
@@ -385,9 +377,16 @@ export function downloadReportCardPdf(
     pushStr(`${num} 0 obj\n${body}\nendobj\n`);
   };
 
+  const xObjs: string[] = [];
+  let nextObj = 8;
+  const photoObjId = photo ? nextObj++ : null;
+  if (photoObjId) xObjs.push(`/Im1 ${photoObjId} 0 R`);
+  const logoObjId = logoJpeg ? nextObj++ : null;
+  if (logoObjId) xObjs.push(`/ImLogo ${logoObjId} 0 R`);
+
   addObjStr(1, '<< /Type /Catalog /Pages 2 0 R >>');
   addObjStr(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
-  const xObjRef = photo ? ' /XObject << /Im1 8 0 R >>' : '';
+  const xObjRef = xObjs.length > 0 ? ` /XObject << ${xObjs.join(' ')} >>` : '';
   addObjStr(
     3,
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >>${xObjRef} >> >>`
@@ -397,13 +396,21 @@ export function downloadReportCardPdf(
   addObjStr(6, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
   addObjStr(7, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>');
 
-  const totalObjs = photo ? 8 : 7;
-  if (photo) {
-    offsets[8] = byteLen;
+  const totalObjs = nextObj - 1;
+  if (photo && photoObjId) {
+    offsets[photoObjId] = byteLen;
     pushStr(
-      `8 0 obj\n<< /Type /XObject /Subtype /Image /Width ${photo.width} /Height ${photo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${photo.bytes.length} >>\nstream\n`
+      `${photoObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${photo.width} /Height ${photo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${photo.bytes.length} >>\nstream\n`
     );
     pushBytes(photo.bytes);
+    pushStr('\nendstream\nendobj\n');
+  }
+  if (logoJpeg && logoObjId) {
+    offsets[logoObjId] = byteLen;
+    pushStr(
+      `${logoObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`
+    );
+    pushBytes(logoJpeg.bytes);
     pushStr('\nendstream\nendobj\n');
   }
 

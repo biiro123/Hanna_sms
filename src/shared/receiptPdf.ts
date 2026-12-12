@@ -1,4 +1,5 @@
 import { formatUgx, numberToUgxWords, parseTermYear } from './grading.ts';
+import { sourceToEmbeddedJpeg, type EmbeddedJpeg } from './idCardPdf.ts';
 import { getAccountNameForCategory, type FinancePayment, type StaffPayment } from './types.ts';
 
 function escPdf(text: string): string {
@@ -27,14 +28,68 @@ function wrapText(text: string, maxChars: number): string[] {
   return lines.length > 0 ? lines : [''];
 }
 
+function buildSinglePagePdfBlob(streamContent: string, logoJpeg: EmbeddedJpeg | null): Blob {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const offsets: number[] = [0];
+  let byteLen = 0;
+
+  const pushStr = (s: string) => {
+    const b = encoder.encode(s);
+    chunks.push(b);
+    byteLen += b.length;
+  };
+  const pushBytes = (b: Uint8Array) => {
+    chunks.push(b);
+    byteLen += b.length;
+  };
+  const addObjStr = (num: number, body: string) => {
+    offsets[num] = byteLen;
+    pushStr(`${num} 0 obj\n${body}\nendobj\n`);
+  };
+
+  pushStr('%PDF-1.4\n');
+  addObjStr(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  addObjStr(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  const xObjRef = logoJpeg ? ' /XObject << /ImLogo 7 0 R >>' : '';
+  addObjStr(
+    3,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >>${xObjRef} >> >>`
+  );
+  addObjStr(4, `<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream`);
+  addObjStr(5, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  addObjStr(6, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+
+  const totalObjs = logoJpeg ? 7 : 6;
+  if (logoJpeg) {
+    offsets[7] = byteLen;
+    pushStr(
+      `7 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`
+    );
+    pushBytes(logoJpeg.bytes);
+    pushStr('\nendstream\nendobj\n');
+  }
+
+  const xrefOffset = byteLen;
+  pushStr(`xref\n0 ${totalObjs + 1}\n`);
+  pushStr('0000000000 65535 f \n');
+  for (let i = 1; i <= totalObjs; i++) {
+    pushStr(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushStr(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
+
+  return new Blob(chunks as BlobPart[], { type: 'application/pdf' });
+}
+
 /**
  * Generates a crisp standalone PDF 1.4 Official School Payment Receipt
  * matching the Hanna Islamic Primary School receipt layout and downloads it directly.
  */
-export function downloadReceiptPdf(
+export async function downloadReceiptPdf(
   receipt: FinancePayment,
   totals: { termlyFee: number; totalPaid: number; balance: number }
-): void {
+): Promise<void> {
+  const logoJpeg = await sourceToEmbeddedJpeg('/assets/aistudio/logo_3decd228.jpg', 160, 160);
   const { termLabel, yearLabel } = parseTermYear(receipt.term_year);
   const categoryLabel = receipt.payment_category || 'Tuition Fees';
   const accountLabel = receipt.account_name || getAccountNameForCategory(categoryLabel);
@@ -89,7 +144,6 @@ export function downloadReceiptPdf(
     b: number,
     value: string
   ) => {
-    // Approximate average character width factor for Helvetica
     const charFactor = font === 'F2' ? 0.56 : 0.51;
     const estWidth = value.length * size * charFactor;
     const x = Math.max(48, Math.round(centerX - estWidth / 2));
@@ -114,38 +168,31 @@ export function downloadReceiptPdf(
   const cx = cardX + cardW / 2;
 
   // Official Hanna Islamic Primary School Crest
-  const ex = cx;
-  const ey = 740;
-  const er = 20;
-  const drawCirclePath = (cx0: number, cy0: number, rad: number) => {
-    const k0 = rad * 0.5523;
-    return (
-      `${cx0} ${cy0 + rad} m ${cx0 + k0} ${cy0 + rad} ${cx0 + rad} ${cy0 + k0} ${cx0 + rad} ${cy0} c ` +
-      `${cx0 + rad} ${cy0 - k0} ${cx0 + k0} ${cy0 - rad} ${cx0} ${cy0 - rad} c ` +
-      `${cx0 - k0} ${cy0 - rad} ${cx0 - rad} ${cy0 - k0} ${cx0 - rad} ${cy0} c ` +
-      `${cx0 - rad} ${cy0 + k0} ${cx0 - k0} ${cy0 + rad} ${cx0} ${cy0 + rad} c`
-    );
-  };
-  cmds.push(`1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ${drawCirclePath(ex, ey, er)} B`);
-  cmds.push(`${strokeRgb(0.106, 0.318, 0.176)} 1.2 w ${drawCirclePath(ex, ey, er - 2.2)} S`);
-  centeredText(ex, ey + 10.6, 3.6, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
-  centeredText(ex, ey + 7.1, 3.1, 'F2', 0.106, 0.318, 0.176, 'PRIMARY SCHOOL');
-  cmds.push(
-    `0.106 0.318 0.176 rg ${ex - 4.2} ${ey + 3.5} m ${ex - 11} ${ey + 3} ${ex - 11} ${ey - 5} ${ex - 4.2} ${ey - 5.5} c ` +
-      `${ex - 7.8} ${ey - 3.8} ${ex - 7.8} ${ey + 1.8} ${ex - 4.2} ${ey + 3.5} c f`
-  );
-  cmds.push(`0.106 0.318 0.176 rg ${drawCirclePath(ex - 4.4, ey - 1, 1.2)} f`);
-  cmds.push(`0.42 0.22 0.1 RG 1.1 w ${ex + 1} ${ey - 4.2} m ${ex + 12} ${ey - 7.5} l ${ex + 12} ${ey - 4.2} m ${ex + 1} ${ey - 7.5} l S`);
-  cmds.push(
-    `1 0.99 0.94 rg 0.45 0.22 0.08 RG 0.8 w ${ex - 0.8} ${ey + 2} m ${ex + 6.2} ${ey + 0.5} l ${ex + 13.5} ${ey + 2} l ` +
-      `${ex + 12.5} ${ey - 3.8} l ${ex + 6.2} ${ey - 5.2} l ${ex} ${ey - 3.8} l h B`
-  );
-  rectBox(ex - 17, ey - er - 1, 34, 7, 1, 1, 1, 0.106, 0.318, 0.176);
-  centeredText(ex, ey - er + 1.2, 3.0, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
+  if (logoJpeg) {
+    rectBox(cx - 24, 714, 48, 48, 1, 1, 1, 0.86, 0.9, 0.88);
+    cmds.push(`q 44 0 0 44 ${(cx - 22).toFixed(1)} 716 cm /ImLogo Do Q`);
+  } else {
+    const ex = cx;
+    const ey = 740;
+    const er = 20;
+    const drawCirclePath = (cx0: number, cy0: number, rad: number) => {
+      const k0 = rad * 0.5523;
+      return (
+        `${cx0} ${cy0 + rad} m ${cx0 + k0} ${cy0 + rad} ${cx0 + rad} ${cy0 + k0} ${cx0 + rad} ${cy0} c ` +
+        `${cx0 + rad} ${cy0 - k0} ${cx0 + k0} ${cy0 - rad} ${cx0} ${cy0 - rad} c ` +
+        `${cx0 - k0} ${cy0 - rad} ${cx0 - rad} ${cy0 - k0} ${cx0 - rad} ${cy0} c ` +
+        `${cx0 - rad} ${cy0 + k0} ${cx0 - k0} ${cy0 + rad} ${cx0} ${cy0 + rad} c`
+      );
+    };
+    cmds.push(`1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ${drawCirclePath(ex, ey, er)} B`);
+    centeredText(ex, ey + 2, 4.2, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
+    rectBox(ex - 17, ey - er - 1, 34, 7, 1, 1, 1, 0.106, 0.318, 0.176);
+    centeredText(ex, ey - er + 1.2, 3.0, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
+  }
 
   // School Name, PO Box, Receipt Title Badge
   centeredText(cx, 696, 15, 'F2', 0.043, 0.306, 0.635, 'HANNA ISLAMIC PRIMARY SCHOOL');
-  centeredText(cx, 680, 9.5, 'F1', 0.32, 0.36, 0.42, 'P.O BOX 1, BUTALEJA UGANDA');
+  centeredText(cx, 680, 9.5, 'F1', 0.32, 0.36, 0.42, 'P.O BOX 1, BUTALEJA UGANDA · TEL: +256 706 280 591');
 
   // Official Receipt Label Box
   const isAdmissionReceipt =
@@ -229,34 +276,7 @@ export function downloadReceiptPdf(
   text(innerX, sigY, 9.5, 'F1', 0.25, 0.29, 0.35, 'Bursar Signature: ______________________');
   text(innerX + innerW - 195, sigY, 9.5, 'F1', 0.25, 0.29, 0.35, 'School Stamp: ______________________');
 
-  const streamContent = cmds.join('\n');
-
-  // Build PDF 1.4 objects with accurate byte offsets
-  const objects: string[] = [
-    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n',
-    `4 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
-  ];
-
-  let pdf = '%PDF-1.4\n';
-  const offsets: number[] = [0];
-  for (const obj of objects) {
-    offsets.push(pdf.length);
-    pdf += obj;
-  }
-
-  const xrefOffset = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n`;
-  pdf += '0000000000 65535 f \n';
-  for (let i = 1; i <= objects.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
-
-  const blob = new Blob([pdf], { type: 'application/pdf' });
+  const blob = buildSinglePagePdfBlob(cmds.join('\n'), logoJpeg);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -271,7 +291,8 @@ export function downloadReceiptPdf(
  * Generates an official A4 PDF Staff Payment Voucher / Receipt with signature lines
  * for both the paying officer and the receiving staff member.
  */
-export function downloadStaffPaymentReceiptPdf(payment: StaffPayment): void {
+export async function downloadStaffPaymentReceiptPdf(payment: StaffPayment): Promise<void> {
+  const logoJpeg = await sourceToEmbeddedJpeg('/assets/aistudio/logo_3decd228.jpg', 160, 160);
   const words = numberToUgxWords(payment.amount_paid);
   const wordsLines = wrapText(`Amount in Words: ${words}`, 74);
 
@@ -335,23 +356,27 @@ export function downloadStaffPaymentReceiptPdf(payment: StaffPayment): void {
   rectFill(cardX, cardBottom, cardW, 6, 0.043, 0.388, 0.808); // Blue bottom bar
 
   const cx = cardX + cardW / 2;
-  // Compact school crest on top-left of staff payment voucher
-  const sx = cardX + 46;
-  const sy = 735;
-  const sr = 18;
-  const sk = sr * 0.5523;
-  cmds.push(
-    `1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ` +
-      `${sx} ${sy + sr} m ${sx + sk} ${sy + sr} ${sx + sr} ${sy + sk} ${sx + sr} ${sy} c ` +
-      `${sx + sr} ${sy - sk} ${sx + sk} ${sy - sr} ${sx} ${sy - sr} c ` +
-      `${sx - sk} ${sy - sr} ${sx - sr} ${sy - sk} ${sx - sr} ${sy} c ` +
-      `${sx - sr} ${sy + sk} ${sx - sk} ${sy + sr} ${sx} ${sy + sr} c B`
-  );
-  centeredText(sx, sy + 7, 3.2, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
-  rectBox(sx - 15, sy - sr - 1, 30, 6.5, 1, 1, 1, 0.106, 0.318, 0.176);
-  centeredText(sx, sy - sr + 1.1, 2.7, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
+  if (logoJpeg) {
+    rectBox(cardX + 24, 712, 42, 42, 1, 1, 1, 0.85, 0.89, 0.93);
+    cmds.push(`q 38 0 0 38 ${(cardX + 26).toFixed(1)} 714 cm /ImLogo Do Q`);
+  } else {
+    const sx = cardX + 46;
+    const sy = 735;
+    const sr = 18;
+    const sk = sr * 0.5523;
+    cmds.push(
+      `1 1 1 rg ${strokeRgb(0.106, 0.318, 0.176)} 1.1 w ` +
+        `${sx} ${sy + sr} m ${sx + sk} ${sy + sr} ${sx + sr} ${sy + sk} ${sx + sr} ${sy} c ` +
+        `${sx + sr} ${sy - sk} ${sx + sk} ${sy - sr} ${sx} ${sy - sr} c ` +
+        `${sx - sk} ${sy - sr} ${sx - sr} ${sy - sk} ${sx - sr} ${sy} c ` +
+        `${sx - sr} ${sy + sk} ${sx - sk} ${sy + sr} ${sx} ${sy + sr} c B`
+    );
+    centeredText(sx, sy + 2, 3.2, 'F2', 0.106, 0.318, 0.176, 'HANNA ISLAMIC');
+    rectBox(sx - 15, sy - sr - 1, 30, 6.5, 1, 1, 1, 0.106, 0.318, 0.176);
+    centeredText(sx, sy - sr + 1.1, 2.7, 'F2', 0.106, 0.318, 0.176, 'With Kuran We Live');
+  }
   centeredText(cx, 742, 14, 'F2', 0.08, 0.12, 0.18, 'HANNA ISLAMIC PRIMARY SCHOOL');
-  centeredText(cx, 725, 9.5, 'F1', 0.35, 0.4, 0.48, 'P.O BOX 1, BUTALEJA UGANDA');
+  centeredText(cx, 725, 9.5, 'F1', 0.35, 0.4, 0.48, 'P.O BOX 1, BUTALEJA UGANDA · TEL: +256 706 280 591');
   centeredText(cx, 704, 12, 'F2', 0.043, 0.388, 0.808, 'STAFF PAYMENT VOUCHER & OFFICIAL RECEIPT');
 
   const innerX = cardX + 26;
@@ -410,31 +435,7 @@ export function downloadStaffPaymentReceiptPdf(payment: StaffPayment): void {
 
   centeredText(cx, sigBoxY - 22, 8.5, 'F2', 0.35, 0.4, 0.48, 'OFFICIAL SCHOOL STAMP & BURSAR RECORD — HANNA ISLAMIC PRIMARY SCHOOL');
 
-  const streamContent = cmds.join('\n');
-  const objects: string[] = [
-    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n',
-    `4 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
-  ];
-
-  let pdf = '%PDF-1.4\n';
-  const offsets: number[] = [0];
-  for (const obj of objects) {
-    offsets.push(pdf.length);
-    pdf += obj;
-  }
-  const xrefOffset = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n`;
-  pdf += '0000000000 65535 f \n';
-  for (let i = 1; i <= objects.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
-
-  const blob = new Blob([pdf], { type: 'application/pdf' });
+  const blob = buildSinglePagePdfBlob(cmds.join('\n'), logoJpeg);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

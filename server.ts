@@ -25,6 +25,7 @@ async function startServer() {
   fs.mkdirSync(path.join(liveWebsiteMediaDir, 'students'), { recursive: true });
   app.use('/assets/images', express.static(liveWebsiteMediaDir, { maxAge: 0 }));
   app.use('/assets/images', express.static(path.resolve(process.cwd(), 'public', 'assets', 'images'), { maxAge: 0 }));
+  app.use('/assets/aistudio', express.static(path.resolve(process.cwd(), 'public', 'assets', 'aistudio'), { maxAge: 0 }));
 
   // Attach real-time WebSocket server for Staff & Parent chat on /ws/chat
   attachChatWebSocketServer(httpServer);

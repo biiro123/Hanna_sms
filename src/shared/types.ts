@@ -223,6 +223,19 @@ export interface AuthUser {
   permissions?: PermissionKey[];
 }
 
+export const HANNA_VILLAGE_ADDRESSES = [
+  'Muhula',
+  'Nampologoma',
+  'Namunasa',
+  'Doho',
+  'Nabiganda',
+  'Kyauni',
+  'Katwe',
+] as const;
+
+export const SCHOOL_MOMO_RECEIVER_NUMBER = '+256706280591';
+export const SCHOOL_MOMO_RECEIVER_LOCAL = '0706 280 591';
+
 export interface StaffMember {
   id: number;
   staff_id: string;
@@ -235,6 +248,7 @@ export interface StaffMember {
   phone_number: string;
   email: string;
   nin?: string;
+  address?: string;
   monthly_salary: number | null;
   status: 'Active' | 'Inactive';
   created_at: string;
@@ -269,6 +283,7 @@ export interface Student {
   include_admission?: number | boolean;
   guardian_name: string;
   guardian_phone: string;
+  address?: string;
   admission_date: string;
   passport_photo: string | null;
   fee_balance: number;
@@ -712,6 +727,16 @@ export interface PublicSchoolInfo {
   media?: WebsiteMediaItem[];
 }
 
+export interface OnlinePaymentNotificationInfo {
+  receiver_number: string;
+  guardian_phone: string;
+  sms_message: string;
+  sms_dispatched: boolean;
+  system_notified: boolean;
+  payment_type: 'Admission & Tuition' | 'School Fees';
+  transaction_ref: string;
+}
+
 export interface PublicAdmissionResult {
   message: string;
   student: Student;
@@ -722,6 +747,32 @@ export interface PublicAdmissionResult {
     totalPaid: number;
     balance: number;
   };
+  notification?: OnlinePaymentNotificationInfo;
+}
+
+export interface PublicStudentLookupItem {
+  id: number;
+  admission_number: string;
+  full_name: string;
+  class_label: string;
+  section_type: 'Day' | 'Boarding';
+  guardian_name: string;
+  guardian_phone_masked: string;
+  termly_fee: number;
+  total_paid: number;
+  fee_balance: number;
+}
+
+export interface PublicFeePaymentResult {
+  message: string;
+  student: Student;
+  payment: FinancePayment;
+  totals: {
+    termlyFee: number;
+    totalPaid: number;
+    balance: number;
+  };
+  notification: OnlinePaymentNotificationInfo;
 }
 
 export interface TermRolloverRecord {

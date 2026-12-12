@@ -19,6 +19,8 @@ type MediaCategory = WebsiteMediaItem['category'];
 
 const CATEGORY_OPTIONS: MediaCategory[] = ['Campus', 'Pupils', 'Classrooms', 'Sports & Masjid'];
 
+const formatCategoryLabel = (cat: MediaCategory): string => (cat === 'Campus' ? 'School' : cat);
+
 const FOLDER_LABELS: Record<WebsiteMediaItem['folder'], string> = {
   root: 'assets/images/',
   staff: 'assets/images/staff/',
@@ -286,7 +288,7 @@ export const WebsiteMediaView: React.FC = () => {
             Replace any existing school image (such as <code className="font-mono text-xs text-slate-800">bg1.jpg</code>,{' '}
             <code className="font-mono text-xs text-slate-800">pupils.jpg</code>,{' '}
             <code className="font-mono text-xs text-slate-800">play.jpg</code>, or{' '}
-            <code className="font-mono text-xs text-slate-800">logo.png</code>) or add new photos directly from your computer or phone. Changes publish immediately to the public website.
+            <code className="font-mono text-xs text-slate-800">logo_3decd228.jpg</code>) or add new photos directly from your computer or phone. Changes publish immediately to the public website.
           </p>
         </div>
 
@@ -371,7 +373,7 @@ export const WebsiteMediaView: React.FC = () => {
               >
                 {CATEGORY_OPTIONS.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {formatCategoryLabel(cat)}
                   </option>
                 ))}
               </select>
@@ -565,7 +567,7 @@ export const WebsiteMediaView: React.FC = () => {
                     <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500 truncate">
                       <span>{FOLDER_LABELS[item.folder] + item.filename}</span>
                       <span aria-hidden="true">&middot;</span>
-                      <span>{item.category}</span>
+                      <span>{formatCategoryLabel(item.category)}</span>
                     </div>
                     <h3 className="font-display font-bold text-sm text-slate-950 leading-snug">
                       {item.title}
@@ -692,7 +694,7 @@ export const WebsiteMediaView: React.FC = () => {
             >
               {CATEGORY_OPTIONS.map((cat) => (
                 <option key={cat} value={cat}>
-                  {cat}
+                  {formatCategoryLabel(cat)}
                 </option>
               ))}
             </select>

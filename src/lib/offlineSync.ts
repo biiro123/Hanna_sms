@@ -270,7 +270,7 @@ function filterCachedPayloadByQuery(basePath: string, queryString: string, rawDa
       if (classId && String(s.class_id) !== classId) return false;
       if (status && String(s.status) !== status) return false;
       if (search) {
-        const hay = `${String(s.full_name || '')} ${String(s.admission_number || '')} ${String(s.lin || '')} ${String(s.guardian_name || '')} ${String(s.guardian_phone || '')}`.toLowerCase();
+        const hay = `${String(s.full_name || '')} ${String(s.admission_number || '')} ${String(s.lin || '')} ${String(s.guardian_name || '')} ${String(s.guardian_phone || '')} ${String(s.address || '')}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -286,7 +286,7 @@ function filterCachedPayloadByQuery(basePath: string, queryString: string, rawDa
       if (role && String(st.role) !== role) return false;
       if (status && String(st.status) !== status) return false;
       if (search) {
-        const hay = `${String(st.full_name || '')} ${String(st.staff_id || '')} ${String(st.qualification || '')} ${String(st.role || '')} ${String(st.nin || '')}`.toLowerCase();
+        const hay = `${String(st.full_name || '')} ${String(st.staff_id || '')} ${String(st.qualification || '')} ${String(st.role || '')} ${String(st.nin || '')} ${String(st.address || '')}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -461,6 +461,7 @@ async function applyOptimisticCacheUpdate(
       fee_notes: String(bodyObj?.fee_notes || ''),
       guardian_name: String(bodyObj?.guardian_name || ''),
       guardian_phone: String(bodyObj?.guardian_phone || ''),
+      address: String(bodyObj?.address || ''),
       admission_date: String(bodyObj?.admission_date || today),
       passport_photo: bodyObj?.passport_photo ?? null,
       fee_balance: 0,
@@ -519,6 +520,7 @@ async function applyOptimisticCacheUpdate(
       phone_number: String(bodyObj?.phone_number || ''),
       email: String(bodyObj?.email || ''),
       nin: String(bodyObj?.nin || ''),
+      address: String(bodyObj?.address || ''),
       monthly_salary: Number(bodyObj?.monthly_salary || 0),
       status: bodyObj?.status === 'Inactive' ? 'Inactive' : 'Active',
       created_at: nowIso,

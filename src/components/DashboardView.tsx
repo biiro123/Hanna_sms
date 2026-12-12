@@ -269,7 +269,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="mt-2 font-mono text-2xl font-semibold text-blue-700 tabular-nums">
               {data.p7_candidates_count}
             </p>
-            <p className="mt-1.5 text-xs text-slate-500">P7 Blue &amp; P7 Red</p>
+            <p className="mt-1.5 text-xs text-slate-500">Primary Seven (P7) Class</p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5">

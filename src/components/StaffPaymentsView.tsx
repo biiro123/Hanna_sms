@@ -787,7 +787,7 @@ export const StaffPaymentsView: React.FC<StaffPaymentsViewProps> = ({
             <div className="no-print flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => downloadStaffPaymentReceiptPdf(receiptPreview)}
+                onClick={() => void downloadStaffPaymentReceiptPdf(receiptPreview)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B63CE] hover:bg-[#0952AD] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <FileDown className="w-4 h-4" />

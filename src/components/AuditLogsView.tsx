@@ -635,7 +635,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder={
                   selectedStaffId === '__custom__'
-                    ? 'e.g. Mr. Okello Patrick'
+                    ? 'e.g. Biiro Sharifu'
                     : 'Auto-filled when staff member is selected'
                 }
                 className={`w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none ${
@@ -669,7 +669,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 type="text"
                 value={assignedClass}
                 onChange={(e) => setAssignedClass(e.target.value)}
-                placeholder="e.g. P7 Red"
+                placeholder="e.g. P7"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
@@ -817,7 +817,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 type="text"
                 value={editAssignedClass}
                 onChange={(e) => setEditAssignedClass(e.target.value)}
-                placeholder="e.g. P7 Blue"
+                placeholder="e.g. P7"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>

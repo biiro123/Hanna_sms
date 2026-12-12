@@ -366,7 +366,7 @@ export const ReportCardsView: React.FC<ReportCardsViewProps> = ({ user }) => {
     setExporting(true);
     try {
       const embeddedPhoto = photoBlob ? await blobToEmbeddedJpeg(photoBlob) : null;
-      downloadReportCardPdf(payload, embeddedPhoto);
+      await downloadReportCardPdf(payload, embeddedPhoto);
     } finally {
       setExporting(false);
     }

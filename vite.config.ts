@@ -65,6 +65,20 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /^\/assets\/aistudio\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'hanna-aistudio-media-cache',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /^\/api\/public\/school-info$/i,
               handler: 'NetworkFirst',
               options: {

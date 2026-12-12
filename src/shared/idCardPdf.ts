@@ -213,7 +213,7 @@ export async function downloadStaffIdCardPdf(
 ): Promise<void> {
   const [photoJpeg, logoJpeg] = await Promise.all([
     sourceToEmbeddedJpeg(photoSource ?? (staff.passport_photo ? `/api/staff/${encodeURIComponent(staff.id)}/photo` : null), 220, 270),
-    sourceToEmbeddedJpeg('/assets/images/logo.png', 160, 160),
+    sourceToEmbeddedJpeg('/assets/aistudio/logo_3decd228.jpg', 160, 160),
   ]);
 
   const images: { name: string; jpeg: EmbeddedJpeg }[] = [];
@@ -411,7 +411,7 @@ export async function downloadStudentIdCardPdf(
 ): Promise<void> {
   const [photoJpeg, logoJpeg] = await Promise.all([
     sourceToEmbeddedJpeg(photoSource ?? student.passport_photo, 220, 270),
-    sourceToEmbeddedJpeg('/assets/images/logo.png', 160, 160),
+    sourceToEmbeddedJpeg('/assets/aistudio/logo_3decd228.jpg', 160, 160),
   ]);
 
   const images: { name: string; jpeg: EmbeddedJpeg }[] = [];
